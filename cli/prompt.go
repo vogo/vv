@@ -24,6 +24,11 @@ func RunPrompt(ctx context.Context, orchestrator agent.StreamAgent, prompt strin
 	_, _ = rand.Read(b)
 	sessionID := hex.EncodeToString(b)
 
+	return RunSessionPrompt(ctx, orchestrator, sessionID, prompt, stdout, stderr)
+}
+
+// RunSessionPrompt sends one turn to a caller-selected persistent session.
+func RunSessionPrompt(ctx context.Context, orchestrator agent.StreamAgent, sessionID, prompt string, stdout, stderr io.Writer) error {
 	// Build request with a single user message.
 	req := &schema.RunRequest{
 		Messages:  []schema.Message{schema.NewUserMessage(orchestrator.Protocol(), prompt)},

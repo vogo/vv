@@ -1,0 +1,90 @@
+package setup
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+
+	"github.com/vogo/largemodel/schema"
+	"github.com/vogo/vage/session/goal"
+	"github.com/vogo/vage/session/tree"
+	"github.com/vogo/vage/tool"
+)
+
+// The default for a missing or inspect-only binding is deliberately narrow.
+type goalRegistry struct{ tool.ToolRegistry }
+
+func (g goalRegistry) Execute(ctx context.Context, name, args string) (schema.ToolResult, error) {
+	scope, ok := goal.FromContext(ctx)
+	if !ok || scope.ReadOnly() {
+		switch name {
+		case "read", "glob", "grep", "ask_user", "goal_list", "goal_progress":
+		default:
+			return schema.ErrorResult("", "no writable active goal for this turn"), nil
+		}
+	}
+	return g.ToolRegistry.Execute(ctx, name, args)
+}
+
+func registerGoals(reg tool.ToolRegistry, s tree.GoalStore) error {
+	list := schema.ToolDef{
+		Name: "goal_list", Source: schema.ToolSourceLocal,
+		Description: "List persistent session goals. Inspecting does not switch focus.",
+		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
+	}
+	if err := reg.Register(list, func(ctx context.Context, _, _ string) (schema.ToolResult, error) {
+		scope, ok := goal.FromContext(ctx)
+		if !ok {
+			return schema.ErrorResult("", "missing goal scope"), nil
+		}
+		data, err := json.Marshal(goal.List(scope.Tree))
+		return schema.TextResult("", string(data)), err
+	}); err != nil {
+		return err
+	}
+	fields := map[string]any{
+		"op": map[string]any{"type": "string", "enum": []string{"progress", "evidence", "task", "cursor", "add_task"}},
+	}
+	for _, key := range []string{"id", "title", "reason", "criterion", "ref", "status"} {
+		fields[key] = map[string]string{"type": "string"}
+	}
+	progress := schema.ToolDef{
+		Name: "goal_progress", Source: schema.ToolSourceLocal,
+		Description: "Create a subtask (add_task with title), record next action (reason), evidence (criterion and ref), task status (id and status), or cursor (id) for the selected goal only. Cannot change goal scope or complete it.",
+		Parameters:  map[string]any{"type": "object", "required": []string{"op"}, "properties": fields, "additionalProperties": false},
+	}
+	return reg.Register(progress, func(ctx context.Context, _, args string) (schema.ToolResult, error) {
+		scope, ok := goal.FromContext(ctx)
+		if !ok || scope.Inspect || scope.Selected == nil || scope.Selected.Status != tree.StatusActive {
+			return schema.ErrorResult("", "missing active goal"), nil
+		}
+		var c tree.Change
+		if json.Unmarshal([]byte(args), &c) != nil {
+			return schema.ErrorResult("", "bad arguments"), nil
+		}
+		switch c.Op {
+		case "progress", "evidence", "add_task":
+			c.ID = scope.Selected.ID
+		case "task", "cursor":
+			if c.ID == "" {
+				return schema.ErrorResult("", "wrong goal"), nil
+			}
+		default:
+			return schema.ErrorResult("", "unsupported progress operation"), nil
+		}
+		c.Revision = scope.Selected.Revision
+		id := scope.Tree.SessionID
+		t, err := goal.Read(ctx, s, id)
+		if err != nil {
+			return schema.ErrorResult("", "cannot read goal"), nil
+		}
+		if t.Owner(c.ID) == nil || t.Owner(c.ID).ID != scope.Selected.ID {
+			return schema.ErrorResult("", "wrong goal"), nil
+		}
+		receipt, err := s.Apply(ctx, id, tree.Batch{Expected: t.Version, RequestID: rand.Text(), Changes: []tree.Change{c}})
+		if err != nil {
+			return schema.ErrorResult("", err.Error()), nil
+		}
+		return schema.TextResult("", "recorded "+receipt.ID), nil
+	})
+}

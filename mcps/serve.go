@@ -118,7 +118,11 @@ func BuildServer(
 
 	var exposedDispatcher agent.Agent
 	if cfg.MCP.Server.ExposeDispatcher && dispatcher != nil {
-		if err := srv.RegisterAgent(dispatcher); err != nil {
+		register := srv.RegisterAgent
+		if cfg.SessionTree.Goals.Enabled {
+			register = srv.RegisterSessionAgent
+		}
+		if err := register(dispatcher); err != nil {
 			return nil, nil, nil, fmt.Errorf("register dispatcher: %w", err)
 		}
 		exposedDispatcher = dispatcher

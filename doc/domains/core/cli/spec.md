@@ -127,3 +127,7 @@ cli 自身向用户**呈现**(非发布)的系统通知:welcome、取消通知�
 | CLI 消息角色 | 9 值消息来源/类型 | 见 [models.md](models.md) |
 | session_allowed_tools | 经 "Allow Always" 授权的工具名集合;会话内有效,切换模式或退出时清空 | 见 CLI-R3/R4 |
 | 非交互模式 | `-p` 单提示 / `-eval` 评测;无 TUI、无终端、无确认对话框 | 见 CLI-R6 |
+
+## 受管会话目标
+
+启用 `session_tree.goals.enabled` 后，目标相关行为及兼容边界见[会话目标管理](../session/goals.md)。

@@ -19,6 +19,7 @@ package mcp_tests
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -26,6 +27,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/vogo/largemodel/schema"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/vogo/vv/configs"
@@ -152,7 +155,10 @@ func TestMCPServer_StdioGracefulShutdown(t *testing.T) {
 	cancel()
 
 	select {
-	case <-serveDone:
+	case err := <-serveDone:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("unexpected cancellation result: %v", err)
+		}
 		if elapsed := time.Since(start); elapsed > 2*time.Second {
 			t.Errorf("stdio Serve took %v to return after cancel; want <2s", elapsed)
 		}
@@ -270,5 +276,24 @@ func TestMCPServer_HTTPGracefulShutdown(t *testing.T) {
 	client := &http.Client{Timeout: 500 * time.Millisecond}
 	if _, err := client.Get(base + "/healthz"); err == nil {
 		t.Errorf("expected request to fail after shutdown, but it succeeded")
+	}
+}
+
+type sessionEcho struct{ *echoAgent }
+
+func (a sessionEcho) Run(_ context.Context, req *schema.RunRequest) (*schema.RunResponse, error) {
+	return &schema.RunResponse{Messages: []schema.Message{schema.NewUserMessage(schema.ProtocolOpenAIChat, req.SessionID)}}, nil
+}
+
+func TestGoalDispatcherSession(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	cfg := &configs.Config{}
+	cfg.SessionTree.Goals.Enabled = true
+	cfg.MCP.Server.ExposeDispatcher = true
+	cli := startServer(t, ctx, cfg, newStubLookup(newEchoAgent("coder", "code", "")), sessionEcho{newEchoAgent("dispatcher", "route", "")})
+	result, err := cli.CallTool(ctx, "dispatcher", `{"session_id":"demo","input":"continue"}`)
+	if err != nil || result.IsError || len(result.Content) == 0 || result.Content[0].Text != "demo" {
+		t.Fatal(result, err)
 	}
 }
