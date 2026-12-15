@@ -22,6 +22,7 @@ import (
 // (tool-free) Primary persona when recursion depth is exceeded. The
 // classical fastPath/intent/execute/summarize pipeline has been retired.
 type Dispatcher struct {
+	goals tree.GoalStore
 	agent.Base
 	llm            largemodel.Caller
 	model          string
@@ -361,6 +362,11 @@ func (d *Dispatcher) SetFallbackAgent(a agent.Agent) {
 // Run implements agent.Agent. Forwards to the Primary Assistant; falls back
 // to the fallback agent only when recursion depth is exceeded.
 func (d *Dispatcher) Run(ctx context.Context, req *schema.RunRequest) (*schema.RunResponse, error) {
+	ctx, release, err := d.goalTurn(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	depth := DepthFrom(ctx)
 
 	if depth >= d.maxRecursionDepth {
@@ -379,6 +385,11 @@ func (d *Dispatcher) Run(ctx context.Context, req *schema.RunRequest) (*schema.R
 // matching the main path shape (no phase or sub-agent envelope).
 func (d *Dispatcher) RunStream(ctx context.Context, req *schema.RunRequest) (*schema.RunStream, error) {
 	return schema.NewRunStream(ctx, agent.DefaultStreamBufferSize, func(ctx context.Context, send func(schema.Event) error) error {
+		ctx, release, err := d.goalTurn(ctx, req)
+		if err != nil {
+			return err
+		}
+		defer release()
 		depth := DepthFrom(ctx)
 
 		if depth >= d.maxRecursionDepth {

@@ -77,7 +77,15 @@ func (d *Dispatcher) runPrimaryStream(
 // relevant facts through its read tools and baked them into the plan step
 // descriptions.
 func (d *Dispatcher) RunPlan(ctx context.Context, plan *Plan, req *schema.RunRequest) (*schema.RunResponse, error) {
-	d.maybeMirrorPlanToTree(ctx, plan, req)
+	if d.goals != nil {
+		bound, err := d.bindPlan(ctx, plan, req)
+		if err != nil {
+			return nil, err
+		}
+		req = bound
+	} else {
+		d.maybeMirrorPlanToTree(ctx, plan, req)
+	}
 	return d.runPlan(ctx, req, plan, nil, "")
 }
 

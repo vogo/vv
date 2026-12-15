@@ -128,3 +128,7 @@ Persistent Session 自身不定义独立事件 schema;它**承载**全量 agent/
 | plan vs todo | 边界 | plan=跨会话长策略(持久);todo=当前 turn 检查清单(内存) |
 | 内容寻址 | 概念 | 消息按正文哈希寻址,同一内容在一个事实源文件里至多存一份 |
 | 委派(run) | 概念 | 一次子代理调用;是获得独立事实源文件的最小单位 |
+
+## 受管会话目标
+
+启用 `session_tree.goals.enabled` 后，目标相关行为及兼容边界见[会话目标管理](../session/goals.md)。

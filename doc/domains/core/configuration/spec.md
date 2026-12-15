@@ -106,3 +106,7 @@ configuration 领域本身不发布业务事件。它**构造**事件总线(Hook
 | 接缝(seam) | 概念 | 上层经 Options 注入的可替换回调,无需重写装配本身 |
 | 项目级提示文件 | 文件 | `<workdir>` 下按 `VV.md` → `AGENTS.md` → `CLAUDE.md` 顺序取首个可读非空文件(可由 `project_instructions_files` 覆盖),运行时读入并附加到各代理系统提示;不参与 YAML 序列化 |
 | Environment 段 | 文本块 | 运行时事实(工作目录绝对路径、平台、日期、是否 git 仓库、命中的项目提示文件名、本次运行的迭代预算),装配时渲染并插入系统提示,位于基础提示之后、项目级提示之前 |
+
+## 受管会话目标
+
+启用 `session_tree.goals.enabled` 后，目标相关行为及兼容边界见[会话目标管理](../session/goals.md)。

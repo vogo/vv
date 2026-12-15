@@ -88,6 +88,7 @@ func (r *Result) Agent(id string) agent.Agent {
 
 // Options configures the setup process.
 type Options struct {
+	managedGoals     bool
 	WrapToolRegistry func(*tool.Registry) tool.ToolRegistry // optional: wraps tool registries (e.g., CLI confirmation)
 	UserInteractor   askuser.UserInteractor                 // optional: interactor for ask_user tool
 	AskUserTimeout   time.Duration                          // optional: timeout for ask_user responses
@@ -200,6 +201,21 @@ func New(
 	persistentMem memory.Memory,
 	opts *Options,
 ) (*Result, error) {
+	if opts != nil {
+		opts.managedGoals = false
+	}
+	if cfg.SessionTree.Goals.Enabled {
+		if !cfg.SessionTree.IsEnabled() || opts == nil || opts.TreeStore == nil {
+			return nil, fmt.Errorf("session_tree.goals requires session_tree.enabled and an atomic tree store")
+		}
+		if _, ok := opts.TreeStore.(tree.GoalStore); !ok {
+			return nil, fmt.Errorf("session_tree.goals requires an atomic tree store without vector_index")
+		}
+		if cfg.Agents.InterruptEnabled {
+			return nil, fmt.Errorf("session_tree.goals cannot resume frozen interrupts")
+		}
+		opts.managedGoals = true
+	}
 	// 0. Build path guard + path guardian from cfg.Tools.AllowedDirs.
 	pathGuard, pathGuardian, err := buildPathEnforcement(&cfg.Tools)
 	if err != nil {
@@ -383,6 +399,9 @@ func New(
 	// to assert "did we wire?".
 	if ts := getTreeStore(opts); ts != nil {
 		dispatcherOpts = append(dispatcherOpts, dispatches.WithTreeStore(ts))
+		if opts.managedGoals {
+			dispatcherOpts = append(dispatcherOpts, dispatches.WithGoals(ts.(tree.GoalStore)))
+		}
 		if cfg.Orchestrate.IsWriteTreeEnabled() {
 			dispatcherOpts = append(dispatcherOpts, dispatches.WithWriteTreeEnabled(true))
 		}
@@ -553,7 +572,11 @@ func buildPrimaryAssistant(
 	// SessionTree tools. Same Primary-only contract as Plan Workspace tools:
 	// specialists read the tree through SessionTreeSource (already in
 	// ExtraContextSources) but cannot mutate it.
-	if opts != nil && opts.TreeStore != nil {
+	if opts != nil && opts.managedGoals {
+		if err := registerGoals(toolReg, opts.TreeStore.(tree.GoalStore)); err != nil {
+			return nil, err
+		}
+	} else if opts != nil && opts.TreeStore != nil {
 		if err := sessiontreetool.Register(toolReg, opts.TreeStore); err != nil {
 			return nil, fmt.Errorf("primary: register session tree tools: %w", err)
 		}
@@ -593,6 +616,10 @@ func buildPrimaryAssistant(
 	}
 
 	primaryMaxIterations := cfg.Agents.EffectivePrimaryMaxIterations()
+	sources := buildExtraContextSources(opts)
+	if opts != nil && opts.managedGoals {
+		sources = append(sources, vctx.GoalSource{Directory: true})
+	}
 
 	fo := registries.FactoryOptions{
 		LLM:                  llm,
@@ -607,7 +634,7 @@ func buildPrimaryAssistant(
 		ProjectInstructions:  cfg.ProjectInstructions,
 		ToolResultGuards:     buildToolResultGuards(cfg.Security.ToolResultInjection),
 		HookManager:          getHookManager(opts),
-		ExtraContextSources:  buildExtraContextSources(opts),
+		ExtraContextSources:  sources,
 		IterationStore:       getIterationStore(opts),
 		BuildReportSink:      getBuildReportSink(opts),
 		CheckpointFailureCB:  getCheckpointFailureCB(opts),
@@ -625,6 +652,9 @@ func buildPrimaryAssistant(
 func buildExtraContextSources(opts *Options) []vctx.Source {
 	if opts == nil {
 		return nil
+	}
+	if opts.managedGoals {
+		return []vctx.Source{vctx.GoalSource{}}
 	}
 	var srcs []vctx.Source
 	if opts.Workspace != nil {
@@ -703,6 +733,9 @@ func toolRegistryWrapper(cfg *configs.Config, opts *Options) func(*tool.Registry
 			wrapped = debugs.NewDebuggingToolRegistry(wrapped, opts.DebugSink)
 		}
 
+		if cfg.SessionTree.Goals.Enabled {
+			wrapped = goalRegistry{wrapped}
+		}
 		return wrapped
 	}
 }
@@ -972,19 +1005,28 @@ type InitResult struct {
 	Shutdown func(context.Context)
 }
 
+// OpenGoalStore resolves exactly the same project root as Init without
+// requiring a model or running any background services.
+func OpenGoalStore(cfg *configs.Config) (tree.GoalStore, error) {
+	captureWorkingDirectory(cfg)
+	return tree.NewFileTreeStore(sessionRootDir(cfg))
+}
+
+func captureWorkingDirectory(cfg *configs.Config) {
+	if cfg.Tools.BashWorkingDir == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			wd = "."
+		}
+		cfg.Tools.BashWorkingDir = wd
+	}
+}
+
 // Init creates the LLM client, memory subsystem, and all agents from a
 // pre-loaded Config. The caller is responsible for loading the config
 // (including interactive prompts, flag overrides, etc.) before calling Init.
 func Init(cfg *configs.Config, opts *Options) (*InitResult, error) {
-	// Capture working directory.
-	if cfg.Tools.BashWorkingDir == "" {
-		wd, wdErr := os.Getwd()
-		if wdErr != nil {
-			wd = "."
-		}
-
-		cfg.Tools.BashWorkingDir = wd
-	}
+	captureWorkingDirectory(cfg)
 
 	// Load project instructions from the first matching candidate file
 	// (VV.md → AGENTS.md → CLAUDE.md, unless overridden). The hit is logged:

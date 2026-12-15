@@ -203,26 +203,26 @@ func DefaultPath() string {
 
 // Config holds all vv application configuration.
 type Config struct {
-	LLM          LLMConfig                    `yaml:"llm"`
-	Server       ServerConfig                 `yaml:"server"`
-	Tools        ToolsConfig                  `yaml:"tools"`
-	Agents       AgentsConfig                 `yaml:"agents"`
-	Mode         string                       `yaml:"mode"` // "cli", "http", or "mcp"; default "cli"
-	CLI          CLIConfig                    `yaml:"cli"`
-	Memory       MemoryConfig                 `yaml:"memory"`
-	Orchestrate  OrchestrateConfig            `yaml:"orchestrate"`
-	Context      ContextConfig                `yaml:"context"`
-	Security     SecurityConfig               `yaml:"security,omitempty"`
-	MCP          MCPConfig                    `yaml:"mcp,omitempty"`
-	Eval         EvalConfig                   `yaml:"eval,omitempty"`
-	ModelPricing map[string]ModelPricingEntry `yaml:"model_pricing,omitempty"`
-	Budget       BudgetConfig                 `yaml:"budget,omitempty"`
-	Trace        TraceConfig                  `yaml:"trace,omitempty"`
-	Session      SessionConfig                `yaml:"session,omitempty"`
-	SessionTree  SessionTreeConfig            `yaml:"session_tree,omitempty"`
-	Vector          VectorConfig          `yaml:"vector,omitempty"`
-	SkillEvolution  SkillEvolutionConfig  `yaml:"skill_evolution,omitempty"`
-	Debug           bool                  `yaml:"debug,omitempty"` // CLI > env (VV_DEBUG) > YAML > false
+	LLM            LLMConfig                    `yaml:"llm"`
+	Server         ServerConfig                 `yaml:"server"`
+	Tools          ToolsConfig                  `yaml:"tools"`
+	Agents         AgentsConfig                 `yaml:"agents"`
+	Mode           string                       `yaml:"mode"` // "cli", "http", or "mcp"; default "cli"
+	CLI            CLIConfig                    `yaml:"cli"`
+	Memory         MemoryConfig                 `yaml:"memory"`
+	Orchestrate    OrchestrateConfig            `yaml:"orchestrate"`
+	Context        ContextConfig                `yaml:"context"`
+	Security       SecurityConfig               `yaml:"security,omitempty"`
+	MCP            MCPConfig                    `yaml:"mcp,omitempty"`
+	Eval           EvalConfig                   `yaml:"eval,omitempty"`
+	ModelPricing   map[string]ModelPricingEntry `yaml:"model_pricing,omitempty"`
+	Budget         BudgetConfig                 `yaml:"budget,omitempty"`
+	Trace          TraceConfig                  `yaml:"trace,omitempty"`
+	Session        SessionConfig                `yaml:"session,omitempty"`
+	SessionTree    SessionTreeConfig            `yaml:"session_tree,omitempty"`
+	Vector         VectorConfig                 `yaml:"vector,omitempty"`
+	SkillEvolution SkillEvolutionConfig         `yaml:"skill_evolution,omitempty"`
+	Debug          bool                         `yaml:"debug,omitempty"` // CLI > env (VV_DEBUG) > YAML > false
 
 	// ProjectInstructionsFiles overrides the file names searched for project
 	// instructions in the working directory. Empty falls back to
@@ -828,6 +828,9 @@ func (s SessionConfig) EffectiveDir() string {
 // Storage shares the session root, so DELETE /v1/sessions/{id} naturally
 // wipes the tree alongside meta/events/state/workspace.
 type SessionTreeConfig struct {
+	Goals struct {
+		Enabled bool `yaml:"enabled,omitempty"`
+	} `yaml:"goals,omitempty"`
 	Enabled   *bool                      `yaml:"enabled,omitempty"` // default false
 	Promotion SessionTreePromotionConfig `yaml:"promotion,omitempty"`
 

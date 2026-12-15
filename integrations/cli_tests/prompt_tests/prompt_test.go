@@ -3,6 +3,7 @@ package prompt_tests
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -265,7 +266,10 @@ func TestIntegration_Prompt_RunPromptContextCancellation(t *testing.T) {
 	}()
 
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Errorf("unexpected cancellation result: %v", err)
+		}
 		// Completed without hanging -- that's the key assertion.
 	case <-time.After(5 * time.Second):
 		t.Fatal("RunPrompt did not complete within 5 seconds after context cancellation")

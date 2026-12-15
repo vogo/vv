@@ -97,3 +97,7 @@ MCP server 是**无生命周期业务状态机**的长驻进程组件。startup 
 | MCP 凭据过滤 | 概念 | MCP I/O 边界扫描凭据/敏感字段;MCP 模式扩展到 server 入/出两点,共 4 点(见 glossary、security NFR) |
 | 非交互 interactor | 概念 | `NonInteractiveInteractor`:代理发起提问时返回"无交互终端"错误而非挂起 |
 | MCP passthrough | 概念(反向) | 把 vv 作为客户端连接的下游 server 工具中继出去——**本领域明确不做** |
+
+## 受管会话目标
+
+启用 `session_tree.goals.enabled` 后，目标相关行为及兼容边界见[会话目标管理](../session/goals.md)。

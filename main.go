@@ -35,6 +35,7 @@ func main() {
 	permissionModeFlag := flag.String("permission-mode", "", "tool permission mode: default, accept-edits, auto, plan")
 	sessionFlag := flag.String("session", "", "session id to resume; 'list' shows recent sessions and exits, 'new' forces a fresh session (CLI only)")
 	resumeFlag := flag.String("resume", "", "resume the latest unfinished iteration of <session-id> (CLI only; requires session.enabled and an existing non-final checkpoint)")
+	goalFlag := flag.String("goal", "", "goal command for --session ID: list, show ID, add TITLE, select ID, pause ID, resume ID, cancel ID, complete ID, upgrade, apply JSON")
 	treeFlag := flag.String("tree", "", "session id whose SessionTree to print and exit (CLI only; requires session_tree.enabled)")
 	treeAllFlag := flag.Bool("tree-all", false, "include promoted (folded) nodes in --tree output")
 	debugFlag := flag.Bool("debug", false, "enable detailed LLM and tool I/O debug records (env: VV_DEBUG)")
@@ -86,6 +87,25 @@ func main() {
 		os.Exit(1)
 	}
 
+	if *goalFlag != "" {
+		mode := cfg.Mode
+		if *modeFlag != "" {
+			mode = *modeFlag
+		}
+		if mode != "cli" && mode != "" || !cfg.Session.IsEnabled() || !cfg.SessionTree.IsEnabled() || !cfg.SessionTree.Goals.Enabled || promptSet || *treeFlag != "" || *resumeFlag != "" || *evalFlag != "" {
+			fmt.Fprintln(os.Stderr, "--goal requires CLI mode, session.enabled, session_tree.enabled and session_tree.goals.enabled, without other actions")
+			os.Exit(1)
+		}
+		store, err := setup.OpenGoalStore(cfg)
+		if err == nil {
+			err = cli.Goals(context.Background(), store, strings.TrimSpace(*sessionFlag), *goalFlag, os.Stdout)
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	// If required config is missing, prompt the user interactively or fail fast for -p mode.
 	// The message names every source that was consulted: the usual cause is not
 	// an unset key but a key that some other setting voided (see
@@ -188,7 +208,13 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 
-		if runErr := cli.RunPrompt(ctx, initResult.SetupResult.Dispatcher, trimmed, os.Stdout, os.Stderr); runErr != nil {
+		var runErr error
+		if sid := strings.TrimSpace(*sessionFlag); cfg.SessionTree.Goals.Enabled && sid != "" && sid != "new" {
+			runErr = cli.RunSessionPrompt(ctx, initResult.SetupResult.Dispatcher, sid, trimmed, os.Stdout, os.Stderr)
+		} else {
+			runErr = cli.RunPrompt(ctx, initResult.SetupResult.Dispatcher, trimmed, os.Stdout, os.Stderr)
+		}
+		if runErr != nil {
 			fmt.Fprintf(os.Stderr, "vv: %s\n", runErr)
 			shutdownInit(initResult)
 			os.Exit(1)
@@ -242,6 +268,10 @@ func main() {
 	// stream of work that already had its inputs decided. CLI-only by
 	// design (HTTP exposes the same capability via POST .../resume).
 	if resumeArg := strings.TrimSpace(*resumeFlag); resumeArg != "" {
+		if cfg.SessionTree.Goals.Enabled {
+			fmt.Fprintln(os.Stderr, "--resume unavailable in session goal mode")
+			os.Exit(1)
+		}
 		switch {
 		case promptSet:
 			fmt.Fprintln(os.Stderr, "vv: --resume cannot be combined with -p")

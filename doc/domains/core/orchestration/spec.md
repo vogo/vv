@@ -135,3 +135,7 @@ Primary / Fallback Primary 主路径 **不** 额外包 phase 或 SubAgent 信封
 | **预制组合(preset combination)** | 启动期注册的具名能力组合:coder / researcher / reviewer。 |
 | **PlanGen** | 把 DAG 多终端结果汇总为单一文本返回 Primary 的汇总器(可指向小模型)。 |
 | **SubAgent 边界** | 委派子代理时的一对 `EventSubAgentStart` / `EventSubAgentEnd` 事件,用于 TUI/SSE 嵌套展示。Primary 主路径不使用此边界。 |
+
+## 受管会话目标
+
+启用 `session_tree.goals.enabled` 后，目标相关行为及兼容边界见[会话目标管理](../session/goals.md)。

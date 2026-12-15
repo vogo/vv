@@ -114,3 +114,7 @@ streaming 模式下经 SSE 发出的事件类型(契约与字段见 procedure-st
 | **任务存储上限** | async 任务存储的最大容量(默认 1000),达上限新请求拒绝为 429(ASYNC-01)。 |
 | **request-id** | 每请求注入的 `X-Request-ID`,贯穿成本/预算/debug 链路(HTTP-R7)。 |
 | **零成本默认路径** | 子系统未启用→对应路由与中间件均不挂载(HTTP-R6);定义见 glossary。 |
+
+## 受管会话目标
+
+启用 `session_tree.goals.enabled` 后，目标相关行为及兼容边界见[会话目标管理](../session/goals.md)。
