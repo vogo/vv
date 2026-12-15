@@ -26,7 +26,7 @@
 | `budget` | group | session/daily token/cost 硬上限;全字段 opt-in(0=禁用),空块 → 零成本基线(CONFIG-R2)。 |
 | `trace` | boolean+ | 结构化事件 JSONL 落盘;默认关,`trace.enabled` 启用。 |
 | `session` | boolean+ | Session 子系统;默认开,`session.enabled`。Plan Workspace 跟随之(共会话根)。 |
-| `session_tree` | boolean+ | Session Tree;默认关,需 `session.enabled=true`(CONFIG-R3),否则启动报错。 |
+| `session_tree` | boolean+ | Session Tree 与 Goals 默认随 Session 开启。显式关闭父项时，未配置的子项随之关闭。见[默认配置](../session/goals.md)。 |
 | `vector` | group | 向量召回子系统;默认关,失败可软降级(soft-fail)。 |
 | `skill_evolution` | boolean+ | 从会话 transcript 显式提取 Skill 提案;默认关。开启时强制 `session.enabled` 且 `agents.skill_dir` 非空。env:`VV_SKILL_EVOLUTION_ENABLED` 覆盖 YAML `enabled`。`auto_approve` 本发行版未实现,true 则 Validate 失败。 |
 | `debug` | boolean | 详细 LLM/工具 I/O 调试记录;默认 false。CLI > VV_DEBUG > YAML(DEBUG-01)。false 时零行为副作用(DEBUG-02)。 |

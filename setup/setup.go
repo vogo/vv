@@ -204,7 +204,8 @@ func New(
 	if opts != nil {
 		opts.managedGoals = false
 	}
-	if cfg.SessionTree.Goals.Enabled {
+	// New is also used by embedders without the persistent session assembly.
+	if cfg.SessionTree.Goals.Enabled && (getTreeStore(opts) != nil || cfg.SessionTree.Goals.Explicit()) {
 		if !cfg.SessionTree.IsEnabled() || opts == nil || opts.TreeStore == nil {
 			return nil, fmt.Errorf("session_tree.goals requires session_tree.enabled and an atomic tree store")
 		}
@@ -733,7 +734,7 @@ func toolRegistryWrapper(cfg *configs.Config, opts *Options) func(*tool.Registry
 			wrapped = debugs.NewDebuggingToolRegistry(wrapped, opts.DebugSink)
 		}
 
-		if cfg.SessionTree.Goals.Enabled {
+		if opts != nil && opts.managedGoals {
 			wrapped = goalRegistry{wrapped}
 		}
 		return wrapped
@@ -1026,6 +1027,7 @@ func captureWorkingDirectory(cfg *configs.Config) {
 // pre-loaded Config. The caller is responsible for loading the config
 // (including interactive prompts, flag overrides, etc.) before calling Init.
 func Init(cfg *configs.Config, opts *Options) (*InitResult, error) {
+	cfg.ApplySessionTreeDefaults()
 	captureWorkingDirectory(cfg)
 
 	// Load project instructions from the first matching candidate file

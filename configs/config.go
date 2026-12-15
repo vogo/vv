@@ -86,15 +86,15 @@ type OrchestrateConfig struct {
 	// WriteTree, when set true, mirrors plan_task DAG plans into the
 	// SessionTree so the user-visible tree reflects the dispatcher's plan
 	// structure as well as the LLM's manual tree edits. Requires
-	// session_tree.enabled=true. Default false. Env override:
+	// session_tree.enabled=true. Default true. Env override:
 	// VV_DISPATCHER_WRITE_TREE.
 	WriteTree *bool `yaml:"write_tree,omitempty"`
 }
 
 // IsWriteTreeEnabled reports whether the dispatcher should mirror plans into
-// the SessionTree. Default false.
+// the SessionTree. Default true.
 func (o OrchestrateConfig) IsWriteTreeEnabled() bool {
-	return o.WriteTree != nil && *o.WriteTree
+	return o.WriteTree == nil || *o.WriteTree
 }
 
 // OrchestrateModeUnified is the only supported orchestrate pipeline.
@@ -821,17 +821,13 @@ func (s SessionConfig) EffectiveDir() string {
 }
 
 // SessionTreeConfig controls the SessionTree subsystem (vage/session/tree
-// integration). Default-off: long-lived structured tree memory is opt-in
-// because most short interactions get nothing from it and pay a small
-// per-turn rendering cost when it is enabled.
+// integration). Enabled by default when session storage is available.
 //
 // Storage shares the session root, so DELETE /v1/sessions/{id} naturally
 // wipes the tree alongside meta/events/state/workspace.
 type SessionTreeConfig struct {
-	Goals struct {
-		Enabled bool `yaml:"enabled,omitempty"`
-	} `yaml:"goals,omitempty"`
-	Enabled   *bool                      `yaml:"enabled,omitempty"` // default false
+	Goals     SessionGoalsConfig         `yaml:"goals,omitempty"`
+	Enabled   *bool                      `yaml:"enabled,omitempty"` // default true
 	Promotion SessionTreePromotionConfig `yaml:"promotion,omitempty"`
 
 	// AutoEnableAfterEvents lazy-activates the SessionTreeSource on a
@@ -873,9 +869,46 @@ func (v SessionTreeVectorIndexConfig) IsEnabled() bool {
 }
 
 // IsEnabled reports whether the SessionTree subsystem should be wired.
-// Default false (the design doc treats long-task tree memory as opt-in).
 func (s SessionTreeConfig) IsEnabled() bool {
-	return s.Enabled != nil && *s.Enabled
+	return s.Enabled == nil || *s.Enabled
+}
+
+// SessionGoalsConfig preserves an explicit false across Load and Save.
+type SessionGoalsConfig struct {
+	Enabled    bool `yaml:"enabled"`
+	configured bool
+}
+
+// IsZero prevents the parent omitempty tag from discarding an explicit opt-out.
+func (g SessionGoalsConfig) IsZero() bool { return !g.configured && !g.Enabled }
+
+func (g SessionGoalsConfig) Explicit() bool { return g.configured }
+
+func (g *SessionGoalsConfig) UnmarshalYAML(node *yaml.Node) error {
+	var raw struct {
+		Enabled *bool `yaml:"enabled"`
+	}
+	if err := node.Decode(&raw); err != nil {
+		return err
+	}
+	if raw.Enabled != nil {
+		g.Enabled = *raw.Enabled
+		g.configured = true
+	}
+	return nil
+}
+
+// ApplySessionTreeDefaults lets explicit legacy features keep their existing
+// behavior. Explicitly conflicting options are still checked during setup.
+func (cfg *Config) ApplySessionTreeDefaults() {
+	t := &cfg.SessionTree
+	if t.Enabled == nil && !cfg.Session.IsEnabled() {
+		disabled := false
+		t.Enabled = &disabled
+	}
+	if !t.Goals.configured && !t.Goals.Enabled {
+		t.Goals.Enabled = cfg.Session.IsEnabled() && t.IsEnabled() && !cfg.Agents.InterruptEnabled && !t.VectorIndex.IsEnabled()
+	}
 }
 
 // SessionTreePromotionConfig controls automatic promotion ("folding") of
@@ -1220,6 +1253,7 @@ func applyDefaults(cfg *Config) {
 	}
 
 	applySessionDefaults(&cfg.Session)
+	cfg.ApplySessionTreeDefaults()
 	applySkillEvolutionDefaults(&cfg.SkillEvolution)
 }
 

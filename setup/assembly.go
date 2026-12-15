@@ -257,7 +257,7 @@ func (a *assembly) installBuildReport(cfg *configs.Config, opts *Options) (clean
 }
 
 // installTree wires the SessionTree subsystem. It is gated on the session
-// subsystem being on (shared root) plus the explicit flag; a bad promoter
+// subsystem being on (shared root) plus the tree flag; a bad promoter
 // config is fail-fast. The FileTreeStore holds no closable resource, so the
 // stage contributes no cleanup — its hook manager stop is owned by
 // installHookSession.

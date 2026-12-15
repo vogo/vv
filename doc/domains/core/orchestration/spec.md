@@ -37,7 +37,7 @@ orchestration 是 vv 的核心领域,贯彻 **统一前门、内部分工**:每�
 | **ORCH-R6** | 子代理失败不冒泡 | 子代理失败 **不** 冒泡为 Run 错误,而是以 `IsError=true` 的工具结果返回 Primary。Primary 据此继续决策(改派、改直答、向用户澄清),整轮请求不 abort。 |
 | **ORCH-R7** | DAG 共享递归预算 | `plan_task` 触发的整个 DAG 共享一个递归预算(在 Primary 预算上 +1)。所有 step(含并行 step、派生 worker step)落在同一上限之内。 |
 | **ORCH-R8** | 派生 worker 能力组合 | **任意 Primary 派生(`spawn_worker`)或 DAG 动态节点** 都可由 Worker Spec 临时构造执行者:base type 决定 runtime,`tool_access`(ToolProfile)决定工具子集,skills 决定产出纪律,context 决定注入的只读上下文,isolation 决定是否共享任务背景。两个入口 **共用同一构造路径**,因而权限面必然一致。派生 worker **即用即弃**,不注册到代理注册表、不出现在 HTTP 子端点或 MCP 暴露列表中。 |
-| **ORCH-R9** | 写树镜像失败不阻塞 | 启用 Session Tree 且打开"分发器写树"开关时,每次 `plan_task` 把 plan 镜像为树节点(首次建 goal 根,后续追加子树)。镜像 **失败仅记告警,不阻塞 DAG 执行** —— 树是辅助视图,不是关键路径。 |
+| **ORCH-R9** | 计划写树 | 默认镜像 `plan_task`。受管树按当前目标原子提交，失败时不启动该计划。普通树镜像失败仅告警。 |
 | **ORCH-R10** | Primary 直透 | 主路径与 Fallback 路径均 **直接透传** Primary / Fallback Primary 的事件流,不额外包 phase 或 SubAgentStart/End 信封。委派子代理(`delegate_to_*` / `spawn_worker` / DAG step)仍由各自 handler 发出 SubAgentStart/End。token / 耗时统计由消费者从 `EventLLMCallEnd` 与 task 级汇总获取。 |
 | **ORCH-R11** | 规划门槛(显式高级能力) | 顺序执行是默认路径;`plan_task` 是显式高级能力,仅在 **四项条件同时成立** 时启用:① 至少两个真正独立的工作流(非同一修改的连续切段);② 并行有实际墙钟收益;③ 次序可用 `depends_on` 表达或分支无依赖;④ 用户明确要求并行或要求长任务后台执行。普通 bug fix、单文件/单符号修改、只需顺序检查清单的任务 **不得** 走 `plan_task`。门槛是 **提示层决策契约**(系统提示与工具描述必须一致),**不是运行时拒绝规则**:执行器对已提交的有效 DAG 照常执行,不引入前置分类器或"是否值得并行"的硬校验。 |
 | **ORCH-R12** | 规格校验前置且全量 | Worker Spec 的 base type(必填且已注册)、`tool_access`(合法 ProfileByName)、skills、context source、isolation 全部在构造前校验;任一不合法 → **不产生 worker**,以可诊断的工具错误回到 Primary。context source provider 失败同样中止派生,绝不让 worker 在缺少既定上下文的情况下运行。 |
@@ -118,7 +118,7 @@ Primary / Fallback Primary 主路径 **不** 额外包 phase 或 SubAgent 信封
 - **脱缰 worker**:父请求取消后**不得**留下继续运行的 worker;也不得出现未闭合的 SubAgentStart(缺 SubAgentEnd)。
 - **递归突破上限**:无论委派链多深、子代理是否再次触发 Dispatcher,递归深度 **不得** 超过 `maxRecursionDepth`。达到上限必落到无工具 Fallback Primary 并在有限步骤(最大迭代 1)内回应用户;任何"绕过深度检查继续递归"的路径都违反 ORCH-R3。
 - **子代理失败 abort 整轮请求**:子代理执行失败 **不得** 表现为 Run 级错误使整轮请求崩溃 —— 必须以 `IsError=true` 工具结果回到 Primary(ORCH-R6)。
-- **写树失败阻塞业务**:Session Tree 镜像失败 **不得** 中断 DAG 执行或使请求失败(ORCH-R9)。
+- **普通树写入失败阻塞业务**:关闭 Goals 时，Session Tree 镜像失败 **不得** 中断 DAG 执行或使请求失败(ORCH-R9)。
 - **把 DAG 当默认路径**:提示契约 **不得** 让"任务有多个步骤"或"涉及多个专家能力域"单独成为规划理由;普通 bug fix、单点修改被拆成多步 DAG 是过度规划(ORCH-R11)。反向亦禁止:**不得** 因为收窄触发条件就在执行器里加"是否值得并行"的运行时拒绝或前置分类器。
 
 ## Data dictionary

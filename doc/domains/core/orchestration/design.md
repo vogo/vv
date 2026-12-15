@@ -195,7 +195,7 @@ Primary 与 Fallback Primary 是用户可见的入口 agent,Dispatcher 通过 `r
 
 ## Session Tree 镜像
 
-启用 Session Tree 且打开"分发器写树"开关(`writeTree`,默认 false,opt-in)时,每次 `plan_task` 都会把 plan 镜像为树节点:第一次创建 goal 根,后续追加为子树(`maybeMirrorPlanToTree`)。失败仅记录告警,不阻塞 DAG 执行 —— 树是辅助视图,不是关键路径(对应 ORCH-R9 与 Anti-scenario「写树失败阻塞业务」)。
+Session Tree 和 `orchestrate.write_tree` 默认开启。受管模式下，`plan_task` 将完整计划原子挂到当前目标，写入失败时不启动该计划。关闭 Goals 后沿用普通树的尽力镜像，写入失败只记告警。
 
 ## 与 vage 的边界
 

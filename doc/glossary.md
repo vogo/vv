@@ -45,7 +45,7 @@
 | **会话私有访问控制** | 代理写入当前会话私有 namespace 的条目不能被其他会话读/改/删;CLI/HTTP 走 user-path,仅限共享 namespace。 |
 | **Session(会话)** | 元数据 + 事件流持久化。删除时一次目录递归删除清掉全部子系统状态。 |
 | **Plan Workspace** | 跨会话持久化的 `plan.md` + `notes/`;**只有 Primary 能写**,专家只读。 |
-| **Session Tree** | 长任务的结构化目标-子任务图,支持折叠(Promotion)渐进抽象。默认关闭。 |
+| **Session Tree** | 长任务的结构化目标-子任务图,支持折叠(Promotion)渐进抽象。随 Session 默认开启。 |
 | **上下文压缩(Compaction)** | 主动 auto-compact(逼近模型上限)+ 反应式 emergency compact(溢出错误)+ 工具输出截断。 |
 
 ## 工具与安全
