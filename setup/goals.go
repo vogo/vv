@@ -10,17 +10,27 @@ import (
 	"github.com/vogo/vage/session/tree"
 	"github.com/vogo/vage/tool"
 	"github.com/vogo/vv/compaction"
+	"github.com/vogo/vv/internal/goalintent"
+	"github.com/vogo/vv/internal/sessionturn"
 )
 
 // The default for a missing or inspect-only binding is deliberately narrow.
-type goalRegistry struct{ tool.ToolRegistry }
+type goalRegistry struct {
+	tool.ToolRegistry
+	store tree.GoalStore
+}
 
 func (g goalRegistry) Execute(ctx context.Context, name, args string) (schema.ToolResult, error) {
-	scope, ok := goal.FromContext(ctx)
-	if !ok || scope.ReadOnly() {
-		switch name {
-		case "read", "glob", "grep", "ask_user", "goal_list", "goal_get", "goal_progress":
-		default:
+	switch name {
+	case "read", "glob", "grep", "ask_user", "goal_list", "goal_get":
+	case "goal_progress": // The handler checks the binding even on direct calls.
+	default:
+		scope, leave, err := sessionturn.JoinTool(ctx, g.store)
+		if err != nil {
+			return schema.ErrorResult("", "missing live goal turn"), nil
+		}
+		defer leave()
+		if scope.ReadOnly() {
 			return schema.ErrorResult("", "no writable active goal for this turn"), nil
 		}
 	}
@@ -58,12 +68,16 @@ func registerGoals(reg tool.ToolRegistry, s tree.GoalStore) error {
 		Parameters:  map[string]any{"type": "object", "required": []string{"op"}, "properties": fields, "additionalProperties": false},
 	}
 	return reg.Register(progress, func(ctx context.Context, _, args string) (schema.ToolResult, error) {
-		scope, ok := goal.FromContext(ctx)
-		if !ok || scope.Inspect || scope.Selected == nil || scope.Selected.Status != tree.StatusActive {
+		scope, leave, err := sessionturn.JoinTool(ctx, s)
+		if err != nil {
+			return schema.ErrorResult("", "missing live goal turn"), nil
+		}
+		defer leave()
+		if scope.Inspect || scope.Selected == nil || scope.Selected.Status != tree.StatusActive {
 			return schema.ErrorResult("", "missing active goal"), nil
 		}
-		var c tree.Change
-		if json.Unmarshal([]byte(args), &c) != nil {
+		c, err := goalintent.Progress([]byte(args))
+		if err != nil {
 			return schema.ErrorResult("", "bad arguments"), nil
 		}
 		switch c.Op {

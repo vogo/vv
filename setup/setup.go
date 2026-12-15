@@ -745,7 +745,7 @@ func toolRegistryWrapper(cfg *configs.Config, opts *Options) func(*tool.Registry
 		}
 
 		if opts != nil && opts.managedGoals {
-			wrapped = goalRegistry{wrapped}
+			wrapped = goalRegistry{wrapped, opts.TreeStore.(tree.GoalStore)}
 		}
 		return wrapped
 	}
