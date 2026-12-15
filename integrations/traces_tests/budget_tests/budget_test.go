@@ -17,7 +17,7 @@
 
 // Package budget_tests contains integration tests for the session/daily
 // budget enforcement pipeline. These tests wire a stub ChatCompleter
-// through vage/largemodel/middleware.NewBudgetMiddleware + vv/traces/budgets.Wire to
+// through largemodel/model/middleware.NewBudgetMiddleware + vv/traces/budgets.Wire to
 // verify that the full path (pre-check → LLM call → post-record → event
 // dispatch) behaves as specified in the design doc §10.2. No real LLM is
 // required; a counting stub stands in for the network.

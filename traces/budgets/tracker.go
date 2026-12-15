@@ -16,7 +16,7 @@
  */
 
 // Package budgets provides session- and daily-level token/cost budget
-// trackers that pair with vage/largemodel.BudgetMiddleware to enforce hard
+// trackers that pair with largemodel/model/middleware.BudgetMiddleware to enforce hard
 // consumption limits across all LLM calls in a vv process.
 package budgets
 
