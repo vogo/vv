@@ -25,6 +25,7 @@ import (
 	"github.com/vogo/vage/checkpoint"
 	"github.com/vogo/vage/memory"
 	"github.com/vogo/vage/session"
+	"github.com/vogo/vv/compaction"
 	"github.com/vogo/vv/configs"
 	"github.com/vogo/vv/sessionlogs"
 	"github.com/vogo/vv/skillevolve"
@@ -34,6 +35,7 @@ import (
 
 // App holds the CLI TUI application state.
 type App struct {
+	managed         *compaction.Coordinator
 	orchestrator    agent.StreamAgent // replaces routeFn + routes
 	cfg             *configs.Config
 	sessionID       string
@@ -138,6 +140,11 @@ func New(
 		restoredMessages: -1,
 	}
 
+	if provider, ok := orchestrator.(interface {
+		GoalCompactor() *compaction.Coordinator
+	}); ok {
+		a.managed = provider.GoalCompactor()
+	}
 	for _, opt := range opts {
 		opt(a)
 	}
@@ -789,6 +796,11 @@ func (m *model) handleSubmit() (tea.Model, tea.Cmd) {
 		Timestamp: time.Now(),
 	})
 	userMsg := schema.NewUserMessage(m.app.orchestrator.Protocol(), input)
+	if m.app.managed != nil {
+		// The dispatcher reads the authoritative transcript after resolving the goal.
+		m.app.history = nil
+		m.app.estimatedTokens = 0
+	}
 	m.app.history = append(m.app.history, userMsg)
 
 	// Update running token estimate.
@@ -826,12 +838,19 @@ func (m *model) invokeAgent(ctx context.Context, _ string) tea.Cmd {
 
 	return func() tea.Msg {
 		// Check if auto-compact is needed before building the request.
-		if m.app.compactor != nil {
+		if m.app.managed != nil && len(history) > 0 {
+			history = history[len(history)-1:]
+			ctx = compaction.WithObserver(ctx, func(r compaction.Report) {
+				if r.Result == "committed" && m.app.program != nil {
+					m.app.program.Send(compactionDoneMsg{summarizedCount: r.Covered, newTokens: r.After})
+				}
+			})
+		} else if m.app.compactor != nil {
 			safetyMargin := 0.10 // reserve 10% for system prompts and agent overhead
 			effectiveMax := float64(m.app.contextCfg.ModelMaxContextTokens) * (1.0 - safetyMargin)
 			threshold := int(effectiveMax * m.app.contextCfg.EffectiveCompressionThreshold())
 
-			if estimatedTokens > threshold {
+			if estimatedTokens >= threshold {
 				compressed, newTokens, compacted, err := memory.CompactIfNeeded(
 					ctx, m.app.compactor, history, threshold,
 				)
@@ -1120,7 +1139,7 @@ func (m *model) handleStreamDone(msg streamDoneMsg) (tea.Model, tea.Cmd) {
 	var cmds []tea.Cmd
 
 	// Check for context overflow error and attempt emergency compact.
-	if msg.err != nil && largemodel.IsContextOverflowError(msg.err) && !m.emergencyCompacted {
+	if m.app.managed == nil && m.totalToolCalls == 0 && msg.err != nil && largemodel.IsContextOverflowError(msg.err) && !m.emergencyCompacted {
 		m.emergencyCompacted = true
 		cmds = append(cmds, m.printSystem("[context overflow detected: attempting emergency compression...]"))
 		cmds = append(cmds, m.emergencyCompactCmd())
@@ -1310,7 +1329,7 @@ func (m *model) emergencyCompactCmd() tea.Cmd {
 			return emergencyCompactResultMsg{err: fmt.Errorf("compactor not configured")}
 		}
 
-		emergencyCompactor := memory.NewConversationCompactor(m.app.compactor.Summarizer(), 1)
+		emergencyCompactor := memory.NewConversationCompactor(m.app.compactor.Summarizer(), 1).WithMaxInputTokens(m.app.contextCfg.ModelMaxContextTokens * 8 / 10)
 		compressed, newTokens, err := emergencyCompactor.Compact(m.ctx, m.app.history)
 		if err != nil {
 			return emergencyCompactResultMsg{err: err}

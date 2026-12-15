@@ -18,6 +18,12 @@ import (
 // unknown web_search provider) are emitted here too; they never escalate to an
 // error, preserving the pre-refactor behaviour.
 func Validate(cfg *Config) error {
+	if r := cfg.Context.GoalCompactionRatio; r != nil && !(*r >= 0 && *r <= 1) {
+		return fmt.Errorf("goal_compaction_ratio must be in [0,1]")
+	}
+	if r := cfg.Context.MinCompactionDeltaRatio; r != nil && !(*r > 0 && *r <= 1) {
+		return fmt.Errorf("min_compaction_delta_ratio must be in (0,1]")
+	}
 	if !IsValidPermissionMode(cfg.CLI.PermissionMode) {
 		return fmt.Errorf("invalid permission_mode %q; valid values: default, accept-edits, auto, plan",
 			cfg.CLI.PermissionMode)

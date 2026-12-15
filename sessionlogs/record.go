@@ -47,6 +47,7 @@ const (
 // short because they repeat on every line; the JSON tags are the
 // on-disk contract (see doc/domains/core/session/storage-redesign.md).
 type record struct {
+	Turn *Turn  `json:"turn,omitempty"`
 	Kind string `json:"k"`
 
 	// --- KindMessage ---

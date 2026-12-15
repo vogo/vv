@@ -9,6 +9,7 @@ import (
 	"github.com/vogo/vage/session/goal"
 	"github.com/vogo/vage/session/tree"
 	"github.com/vogo/vage/tool"
+	"github.com/vogo/vv/compaction"
 )
 
 // The default for a missing or inspect-only binding is deliberately narrow.
@@ -18,7 +19,7 @@ func (g goalRegistry) Execute(ctx context.Context, name, args string) (schema.To
 	scope, ok := goal.FromContext(ctx)
 	if !ok || scope.ReadOnly() {
 		switch name {
-		case "read", "glob", "grep", "ask_user", "goal_list", "goal_progress":
+		case "read", "glob", "grep", "ask_user", "goal_list", "goal_get", "goal_progress":
 		default:
 			return schema.ErrorResult("", "no writable active goal for this turn"), nil
 		}
@@ -27,6 +28,9 @@ func (g goalRegistry) Execute(ctx context.Context, name, args string) (schema.To
 }
 
 func registerGoals(reg tool.ToolRegistry, s tree.GoalStore) error {
+	if err := compaction.RegisterLookup(reg); err != nil {
+		return err
+	}
 	list := schema.ToolDef{
 		Name: "goal_list", Source: schema.ToolSourceLocal,
 		Description: "List persistent session goals. Inspecting does not switch focus.",

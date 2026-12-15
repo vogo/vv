@@ -163,9 +163,11 @@ func (d *Dispatcher) prepareGoals(ctx context.Context, req *schema.RunRequest) (
 		}
 	}
 	if len(p.Changes) > 0 {
-		if _, err = d.goals.Apply(ctx, id, tree.Batch{Expected: t.Version, RequestID: key, Changes: p.Changes}); err != nil {
-			return ctx, err
+		receipt, applyErr := d.goals.Apply(ctx, id, tree.Batch{Expected: t.Version, RequestID: key, Changes: p.Changes})
+		if applyErr != nil {
+			return ctx, applyErr
 		}
+		ctx = context.WithValue(ctx, changesKey{}, receipt.IDs)
 		t, err = goal.Read(ctx, d.goals, id)
 		if err != nil {
 			return ctx, err

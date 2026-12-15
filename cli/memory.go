@@ -160,6 +160,16 @@ func truncateValue(v any) string {
 
 // handleCompactCommand handles the /compact slash command for manual context compression.
 func (m *model) handleCompactCommand() tea.Cmd {
+	if m.app.managed != nil {
+		coordinator, id, ctx := m.app.managed, m.app.sessionID, m.ctx
+		return func() tea.Msg {
+			r, err := coordinator.Manual(ctx, id)
+			if err != nil {
+				return tea.Println("Context compression failed. Original history retained.")()
+			}
+			return tea.Println(fmt.Sprintf("[compact %s: %d messages, %d → %d estimated tokens]", r.Result, r.Covered, r.Before, r.After))()
+		}
+	}
 	if m.app.compactor == nil {
 		return m.printSystem("Context compression is not configured.")
 	}
@@ -182,6 +192,9 @@ func (m *model) manualCompactCmd() tea.Cmd {
 			return emergencyCompactResultMsg{err: err}
 		}
 
+		if newTokens >= m.app.compactor.EstimateTokens(history) {
+			return tea.Println("[compact skipped: no token savings]")()
+		}
 		n := len(history) - len(compressed)
 
 		return manualCompactResultMsg{

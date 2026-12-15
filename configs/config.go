@@ -955,10 +955,12 @@ type ModelPricingEntry struct {
 
 // ContextConfig holds conversation context compression configuration.
 type ContextConfig struct {
-	ModelMaxContextTokens int      `yaml:"model_max_context_tokens"` // default: 128000
-	CompressionThreshold  *float64 `yaml:"compression_threshold"`    // default: 0.8; pointer to distinguish "not set" from 0.0
-	ToolOutputMaxTokens   int      `yaml:"tool_output_max_tokens"`   // default: 8000
-	ProtectedTurns        int      `yaml:"context_protected_turns"`  // default: 4
+	GoalCompactionRatio     *float64 `yaml:"goal_compaction_ratio"`
+	MinCompactionDeltaRatio *float64 `yaml:"min_compaction_delta_ratio"`
+	ModelMaxContextTokens   int      `yaml:"model_max_context_tokens"` // default: 128000
+	CompressionThreshold    *float64 `yaml:"compression_threshold"`    // default: 0.8; pointer to distinguish "not set" from 0.0
+	ToolOutputMaxTokens     int      `yaml:"tool_output_max_tokens"`   // default: 8000
+	ProtectedTurns          int      `yaml:"context_protected_turns"`  // default: 4
 }
 
 // EffectiveCompressionThreshold returns the compression threshold,

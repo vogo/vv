@@ -118,15 +118,13 @@ flowchart TD
 
 > `--tree <id>`、`--session` 为启动 flag 而非斜杠命令(`tree.go` / `resume.go`)。
 
-**会话恢复(`--session`)**:列出最近会话 / 用同一 id 续上次 / 强制开新会话。MVP 仅恢复 id(让事件、记忆、plan 写同一目录),**不重放历史消息**(spec Non-goal)。取舍逻辑:id 复用已能让多次执行共享 plan.md / Session Tree / 记忆,覆盖大部分实际诉求;完整 checkpoint+replay 在路线图。
+**会话恢复** 使用 --session 打开已有会话时，CLI 从 transcript 恢复近期消息。受管目标模式下，下一次请求只提交最新用户输入，由 Dispatcher 解析目标后重建历史，避免重复注入。
 
 ## 7. 上下文压缩通知
 
-CLI 在消息处理中按 token 估算(len/4 启发式,CLIMSG-09)触发压缩,有两条路径:
-- **主动 auto-compact**:`estimated_token_count` 超阈值(`context_compression_threshold × model_max_context_tokens × 0.9`)→ 在下次 LLM 调用前摘要可压缩消息(除 system prompt 与最近 N 个保护轮对),替换为单条 `context_summary` 消息,展示 `[context compressed: summarized N messages ...]`(CLIMSG-10/11/12)。
-- **反应式 emergency compact**:LLM 返回上下文溢出错误(HTTP 413 / `context_length_exceeded` / 模式匹配)→ 更激进压缩(仅保护 1 轮对)后重试一次;再失败则提示开新会话(CLIMSG-13)。
+受管模式的自动判断、/compact、重启与模型溢出策略见[多目标上下文压缩](../session/compaction.md)。CLI 显示成功覆盖数量，手动命令还显示处理结果与前后估算量。历史更新由会话协调器提交，界面无需异步替换受管历史。
 
-压缩为 `compressing` 瞬态,完成回 `processing`。`context_summary` 消息以暗色「Previous context (summarized)」呈现。
+关闭 Goals 后沿用 CLI 会话级 ConversationCompactor。达到正常线后按完整轮次保护近期内容，分批提炼较早的消息。发生溢出且本轮没有工具调用时，最多尝试一次紧急压缩和重试。
 
 ## 8. 启动与关闭
 

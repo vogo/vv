@@ -18,7 +18,7 @@
 | `cli` | enum | CLI 专属:`permission_mode`(默认 default;取代废弃 `confirm_tools`,CONFIG-R9)。 |
 | `memory` | group | 三层记忆:持久化 backend(file/sqlite,枚举校验)、memory_dir(默认 `~/.vv/memory/`)、session_memory token 预算。默认开。 |
 | `orchestrate` | group | Dispatcher/Primary:DAG concurrency、递归深度、execution_model(`delegated` / `hybrid` / `direct`,默认 `delegated`)、router LLM 与可选 tree 镜像。 |
-| `context` | number | 上下文窗口管理:model_max_context_tokens(默认 128000)、compression_threshold(默认 0.8)、tool_output_max_tokens(默认 8000)、protected_turns(默认 4)。 |
+| `context` | number | 上下文窗口管理:model_max_context_tokens(默认 128000)、compression_threshold(默认 0.8)、tool_output_max_tokens(默认 8000)、context_protected_turns(默认 4)、[goal_compaction_ratio 与 min_compaction_delta_ratio](../session/compaction.md)(默认 0.5 与 0.1)。 |
 | `security` | group | 安全边界:MCP 凭据过滤(`mcp_credential_filter`)、工具结果注入扫描等。 |
 | `mcp` | group | MCP server 设置;`mode: mcp` 时生效。客户端凭据过滤在 `security` 下。 |
 | `eval` | group | 评测子系统;HTTP 端点默认关,CLI `-eval` 始终可用。 |
