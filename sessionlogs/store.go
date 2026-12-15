@@ -207,7 +207,8 @@ func (s *Store) Save(ctx context.Context, cp *checkpoint.Checkpoint) error {
 
 	cp.ID = newID()
 
-	return lf.append(cp, s.spillBytes)
+	turn, _ := ctx.Value(turnKey{}).(*Turn)
+	return lf.append(cp, s.spillBytes, turn)
 }
 
 // Load returns the checkpoint identified by sessionID and id; id == ""
@@ -318,6 +319,7 @@ func (s *Store) Delete(ctx context.Context, sessionID string) error {
 	s.mu.Unlock()
 
 	for _, target := range []string{
+		filepath.Join(dir, compactionFile),
 		filepath.Join(dir, mainLogName),
 		filepath.Join(dir, subAgentsDir),
 		filepath.Join(dir, toolResultsDir),
@@ -618,7 +620,7 @@ type logFile struct {
 
 // append writes the not-yet-stored bodies of cp followed by its
 // checkpoint line, in one write.
-func (l *logFile) append(cp *checkpoint.Checkpoint, spillBytes int) error {
+func (l *logFile) append(cp *checkpoint.Checkpoint, spillBytes int, turn *Turn) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
@@ -679,6 +681,7 @@ func (l *logFile) append(cp *checkpoint.Checkpoint, spillBytes int) error {
 	seq := l.maxSeq + 1
 
 	ckpt := record{
+		Turn:            turn,
 		Kind:            KindCheckpoint,
 		Seq:             seq,
 		CheckpointID:    cp.ID,

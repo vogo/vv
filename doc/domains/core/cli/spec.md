@@ -106,7 +106,7 @@ cli 自身向用户**呈现**(非发布)的系统通知:welcome、取消通知�
 ## Non-goals
 
 - **不做结构化输入提问**:`ask_user` 在 MVP 仅收**自由文本**(单一多行文本框),不提供选项菜单 / 表单 / 校验。模型若需结构化,自行在问题文本里约定格式。
-- **不重放历史消息**:`--session` 会话恢复 MVP 仅复用 session id(让事件、记忆、plan 写到同一目录),**不重放**历史对话。完整 checkpoint+replay 在路线图,非本期目标。
+- **会话恢复** 支持从 transcript 恢复历史和[目标进度](../session/compaction.md)，不会重新执行历史工具。
 - **不持久化对话**:CLI Message 与 CLI Session 仅存内存,会话结束即销毁(持久化由 session 领域按 id 落事件流,非对话文本)。
 - **不跨会话记忆授权**:`session_allowed_tools` 不持久化、不跨会话(CLI-R3)。
 

@@ -12,6 +12,7 @@ import (
 	"github.com/vogo/vage/memory"
 	"github.com/vogo/vage/session/tree"
 	"github.com/vogo/vage/tool"
+	"github.com/vogo/vv/compaction"
 	"github.com/vogo/vv/configs"
 	"github.com/vogo/vv/hooks"
 	"github.com/vogo/vv/registries"
@@ -22,7 +23,8 @@ import (
 // (tool-free) Primary persona when recursion depth is exceeded. The
 // classical fastPath/intent/execute/summarize pipeline has been retired.
 type Dispatcher struct {
-	goals tree.GoalStore
+	compactor *compaction.Coordinator
+	goals     tree.GoalStore
 	agent.Base
 	llm            largemodel.Caller
 	model          string
@@ -368,6 +370,10 @@ func (d *Dispatcher) Run(ctx context.Context, req *schema.RunRequest) (*schema.R
 		return nil, err
 	}
 	defer release()
+	ctx, req, err = d.prepareHistory(ctx, req)
+	if err != nil {
+		return nil, err
+	}
 	depth := DepthFrom(ctx)
 
 	if depth >= d.maxRecursionDepth {
@@ -392,6 +398,10 @@ func (d *Dispatcher) RunStream(ctx context.Context, req *schema.RunRequest) (*sc
 			return err
 		}
 		defer release()
+		ctx, req, err = d.prepareHistory(ctx, req)
+		if err != nil {
+			return err
+		}
 		depth := DepthFrom(ctx)
 
 		if depth >= d.maxRecursionDepth {
@@ -411,3 +421,19 @@ var (
 	_ agent.Agent       = (*Dispatcher)(nil)
 	_ agent.StreamAgent = (*Dispatcher)(nil)
 )
+
+type changesKey struct{}
+
+func WithCompaction(c *compaction.Coordinator) Option {
+	return func(d *Dispatcher) { d.compactor = c }
+}
+
+func (d *Dispatcher) GoalCompactor() *compaction.Coordinator { return d.compactor }
+
+func (d *Dispatcher) prepareHistory(ctx context.Context, req *schema.RunRequest) (context.Context, *schema.RunRequest, error) {
+	if d.compactor == nil || DepthFrom(ctx) > 0 {
+		return ctx, req, nil
+	}
+	changes, _ := ctx.Value(changesKey{}).([]string)
+	return d.compactor.Prepare(ctx, req, changes)
+}
