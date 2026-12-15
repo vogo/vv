@@ -18,15 +18,15 @@
 package configs
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 )
 
-// TestSessionTreeConfig_Defaults locks the design doc invariant: SessionTree
-// is opt-in, so a zero value reads as disabled.
 func TestSessionTreeConfig_Defaults(t *testing.T) {
 	var c SessionTreeConfig
-	if c.IsEnabled() {
-		t.Errorf("default SessionTreeConfig.IsEnabled = true, want false")
+	if !c.IsEnabled() {
+		t.Error("SessionTree should default on")
 	}
 	if c.Promotion.IsEnabled() {
 		t.Errorf("default Promotion.IsEnabled = true, want false")
@@ -57,16 +57,42 @@ func TestSessionTreeConfig_PromoterKindNormalises(t *testing.T) {
 	}
 }
 
-// TestOrchestrateConfig_WriteTreeDefault keeps the dispatcher auto-write
-// surface opt-in. A nil pointer (= unset YAML) means "do not mirror".
-func TestOrchestrateConfig_WriteTreeDefault(t *testing.T) {
-	var o OrchestrateConfig
-	if o.IsWriteTreeEnabled() {
-		t.Errorf("default WriteTree = true, want false")
+func TestSessionGoalDefaults(t *testing.T) {
+	for _, key := range []string{"VV_SESSION_ENABLED", "VV_TREE_ENABLED", "VV_DISPATCHER_WRITE_TREE", "VV_AGENTS_INTERRUPT_ENABLED"} {
+		t.Setenv(key, "")
 	}
-	tr := true
-	o.WriteTree = &tr
-	if !o.IsWriteTreeEnabled() {
-		t.Errorf("WriteTree=true not honoured")
+	for _, tc := range []struct {
+		name, config                 string
+		session, tree, goals, mirror bool
+	}{
+		{"missing", "", true, true, true, true},
+		{"session off", "session: {enabled: false}", false, false, false, true},
+		{"tree off", "session_tree: {enabled: false}", true, false, false, true},
+		{"goals off", "session_tree: {goals: {enabled: false}}", true, true, false, true},
+		{"mirror off", "orchestrate: {write_tree: false}", true, true, true, false},
+		{"interrupt", "agents: {interrupt_enabled: true}", true, true, false, true},
+		{"index", "session_tree: {vector_index: {enabled: true}}", true, true, false, true},
+		{"explicit conflict", "agents: {interrupt_enabled: true}\nsession_tree: {goals: {enabled: true}}", true, true, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "config.yaml")
+			if tc.config != "" {
+				if err := os.WriteFile(path, []byte(tc.config), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i := 0; i < 2; i++ {
+				cfg, err := Load(path, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if cfg.Session.IsEnabled() != tc.session || cfg.SessionTree.IsEnabled() != tc.tree || cfg.SessionTree.Goals.Enabled != tc.goals || cfg.Orchestrate.IsWriteTreeEnabled() != tc.mirror {
+					t.Fatalf("load %d: session=%t tree=%t goals=%t mirror=%t", i, cfg.Session.IsEnabled(), cfg.SessionTree.IsEnabled(), cfg.SessionTree.Goals.Enabled, cfg.Orchestrate.IsWriteTreeEnabled())
+				}
+				if err = Save(cfg, path); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
 	}
 }

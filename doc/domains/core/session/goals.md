@@ -1,8 +1,8 @@
 # 会话目标管理
 
-功能默认关闭。多项交付可以同时保留，每个会话同一时刻只允许一个顶层 Run。选择目标不会暂停其他目标，临时查看不移动 Cursor。当前工作完成后不会自动启动下一项。
+从 v0.2.0 起，Session、Session Tree、Goals 和计划写树默认开启。多项交付可以同时保留，每个会话同一时刻只允许一个顶层 Run。选择目标不会暂停其他目标，临时查看不移动 Cursor。当前工作完成后不会自动启动下一项。
 
-## 开启
+## 默认配置
 
 ```yaml
 session:
@@ -15,7 +15,9 @@ orchestrate:
   write_tree: true
 ```
 
-前三个开关控制目标管理。最后一项可选，用于将 plan_task 的步骤原子挂到当前目标下。旧的 session_tree.vector_index 装饰器未实现批量写接口，不与受管树混用。关闭 agents.interrupt_enabled，受管模式不开放旧 checkpoint 和冻结工具批次的恢复入口。不要在新旧进程间共享写入同一会话。
+不需要在配置文件重复写入这些默认值。显式设为 false 可以关闭对应功能。关闭 Session 时未配置的树和 Goals 一起关闭，关闭树时未配置的 Goals 也关闭。关闭 orchestrate.write_tree 只跳过 plan_task 的计划镜像。
+
+使用 agents.interrupt_enabled 或 session_tree.vector_index.enabled 时，如果没有明确配置 Goals，保留原有模式。显式开启不兼容的组合会在装配时报告错误。受管模式不开放旧 checkpoint 和冻结工具批次的恢复入口。需要旧功能时显式设置 session_tree.goals.enabled 为 false。不要在新旧进程间共享写入同一会话。
 
 ## CLI
 
@@ -73,6 +75,6 @@ add 默认选择新目标。activate 激活 pending，cancel 终止目标，comp
 
 ## 自然语言与权限
 
-Dispatcher 的同步、流式入口共享同一处理。启用后需传 session_id。MCP 启用 expose_dispatcher 后向 Dispatcher 传 input 与 session_id。明确的“继续”可直接使用当前目标，其他自然语言请求通常增加一次无工具的模型解析调用，只提供本轮文本与有界工作目录。模型输出经宿主校验后批量提交，再构建主工作上下文。自然语言判断可能出错，重要修订建议使用明确命令并核对 list / show。
+Dispatcher 的同步、流式入口共享同一处理。要跨轮恢复，请传相同的 session_id。未提供 ID 的单次 Dispatcher 请求会获得独立会话。MCP 启用 expose_dispatcher 后向 Dispatcher 传 input 与 session_id。明确的“继续”可直接使用当前目标，其他自然语言请求通常增加一次无工具的模型解析调用，只提供本轮文本与有界工作目录。模型输出经宿主校验后批量提交，再构建主工作上下文。自然语言判断可能出错，重要修订建议使用明确命令并核对 list / show。
 
 goal_list 只读。goal_progress 可提交当前任务进度和证据，不能替用户确认完成。临时查看、无焦点及只读场景禁止执行写文件、bash 和委派等工具。只读目标执行时允许记录自身进度。自由文本约束依赖模型理解，强制只读请显式使用 read_only。主模型接收必须保留的目标要求和可裁剪的目录，专业 Agent 仅注入所选目标要求。受管模式不自动注入全局 plan.md 或向量召回。会话忙时不抢占当前执行，变更需等本轮结束。

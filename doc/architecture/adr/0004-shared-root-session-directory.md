@@ -17,7 +17,7 @@ vv 把三个 vage 子系统组合到会话语境:Session(元数据 + 事件流)�
 
 ## Decision
 
-Session / Plan Workspace / Session Tree **共用一个会话目录根**。`DELETE /v1/sessions/{id}` 一次目录递归删除即清掉全部三套子系统状态。启用关系强校验:Session 默认开(关则三者全关);Plan Workspace 跟随 Session 不可单独控;Session Tree 默认关,显式开 + Session 必须开,在装配阶段强校验(配置错误启动期暴露)。
+Session / Plan Workspace / Session Tree **共用一个会话目录根**。`DELETE /v1/sessions/{id}` 一次目录递归删除即清掉全部三套子系统状态。启用关系强校验:Session 默认开(关则三者全关);Plan Workspace 跟随 Session 不可单独控;Session Tree 自 v0.2.0 起默认跟随 Session，可单独关闭。显式开启 Tree 仍要求 Session 开启，装配阶段校验依赖。
 
 ## Consequences
 

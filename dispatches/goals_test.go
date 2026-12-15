@@ -85,3 +85,15 @@ func TestGoalTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGoalRequestIsolatesOneShotCalls(t *testing.T) {
+	d := Dispatcher{goals: tree.NewMapTreeStore()}
+	original := &schema.RunRequest{}
+	a, b := d.goalRequest(original), d.goalRequest(original)
+	if a.SessionID == "" || a.SessionID == b.SessionID || original.SessionID != "" {
+		t.Fatal("expected separate generated session IDs without changing input")
+	}
+	if d.goalRequest(a) != a {
+		t.Fatal("explicit session ID should be reused")
+	}
+}

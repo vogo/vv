@@ -12,6 +12,7 @@ import (
 
 	largemodel "github.com/vogo/largemodel/model"
 	"github.com/vogo/largemodel/schema"
+	"github.com/vogo/vage/session"
 	"github.com/vogo/vage/session/goal"
 	"github.com/vogo/vage/session/tree"
 )
@@ -90,6 +91,16 @@ func explicitChange(text, op string) bool {
 		}
 	}
 	return false
+}
+
+// Keep one-shot callers isolated without modifying their request.
+func (d *Dispatcher) goalRequest(req *schema.RunRequest) *schema.RunRequest {
+	if d.goals == nil || req == nil || req.SessionID != "" {
+		return req
+	}
+	cp := *req
+	cp.SessionID = session.GenerateID()
+	return &cp
 }
 
 func (d *Dispatcher) goalTurn(ctx context.Context, req *schema.RunRequest) (context.Context, func(), error) {
