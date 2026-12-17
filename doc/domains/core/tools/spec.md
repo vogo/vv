@@ -29,7 +29,7 @@ tools 领域决定 **每个代理实际能调用哪些工具,以及这些调用�
 
 > 规则用稳定 ID,供 feature spec 与测试引用。具体规则全清单(20 条注入规则、bash 分类正则、凭据规则)由 `../../../non-functional/security.md` 与代码承载,此处只立 **不变量与意图**。
 
-- **TOOLS-R1(read_only 语义)** — 每个工具声明 `read_only` 布尔属性。`read_only=true` 的工具(read/glob/grep/web_fetch/web_search/ask_user/todo_write/memory_set/memory_recall)在 **plan 权限模式** 下放行;`read_only=false` 的工具(bash/write/edit)在 plan 模式下 **全部拒绝**。`memory_set` 与 `todo_write` 同属"非工作区文件写入",不触发 CLI 额外授权。
+- **TOOLS-R1(工具权限声明)** 本地注册的 Effect 决定执行权限。CLI plan 允许本地读取、网络查询、辅助状态读取及清单和记忆更新。目标只读轮次仅允许本地查看和自身进度，Inspect 禁止记录进度。缺失声明和外部 MCP 按高权限处理。名称与 read_only 提示不授予权限。
 
 - **TOOLS-R2(能力 → 工具映射的声明式不变量)** — 代理工具集 **仅由其 ToolProfile 的 Capabilities 决定**,代理代码不直接列举工具名。新增工具归入 read/write/execute/search/memory 之一后,所有包含该 Capability 的 profile 自动获得它,无需改代理代码。web_fetch / web_search 归 **Read**;`memory_set` / `memory_recall` 归独立的 **Remember**,不挂 Write(记忆写入不是文件写入)。
 
@@ -41,7 +41,7 @@ tools 领域决定 **每个代理实际能调用哪些工具,以及这些调用�
 
 - **TOOLS-R6(凭据明文不外泄)** — MCP 凭据过滤在 4 个 I/O 边界扫描;事件载荷与日志 **只带掩码预览(前 4 字符 + `****`),绝不带明文**。`redact` 动作以 `[REDACTED:<type>]` 替换并保留 JSON 结构。这是凭据扫描的硬不变量。
 
-- **TOOLS-R7(装饰链顺序约束)** — 每个代理的工具注册表按固定顺序装饰:原始工具集 → 注入 ask_user/todo_write → 权限拦截(仅 CLI) → 长度截断 → 调试(最外层)。两条硬约束:**① 权限在内**(需看到原始工具名做策略匹配);**② 截断在权限之外**(截断不得影响权限决策,只影响代理可见回值长度)。调试在最外层,记录代理"实际看到"的(已截断)结果。
+- **TOOLS-R7(装饰链顺序约束)** 从内到外依次为原始注册表、可选 CLI 权限层、长度截断、调试和可选的目标门禁。所有内置装饰器转发 Effect，目标门禁先于用户确认。调试记录截断后的结果。
 
 - **TOOLS-R8(todo_write 会话级不变量)** — `todo_write` 工具级 `read_only=true`(不碰工作区文件系统)但 **会话级有状态**:按 `sessionID` 隔离、全量替换、`in_progress` ≤ 1、单次 ≤ 100 项、版本号严格单调。违反不变量返回 `IsError=true` 且 **不改动快照**,Go `error` 恒为 nil 以便下一轮重试。
 
@@ -109,4 +109,4 @@ bash 命令的风险档(Safe/Caution/Dangerous/Blocked)是 **分类结果而非�
 | **PathGuard / PathGuardian** | 工作区隔离的两个执行件;前者管文件类工具,后者管 bash 路径参数。 |
 | **credscrub** | MCP I/O 边界的凭据扫描件名,4 个扫描点。 |
 | **block_on_severity** | 注入扫描的硬升级阈值(默认 high);命中该严重度即无条件 block。 |
-| **session_allowed_tools** | CLI 会话内选过"永久允许"的工具集合,后续不再确认,会话结束或换权限模式即清。 |
+| **session_allowed_tools** | CLI 会话内按工具名和 Effect 保存的授权集合,会话结束或换权限模式即清。 |

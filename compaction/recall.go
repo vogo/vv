@@ -100,7 +100,7 @@ func RegisterLookup(reg tool.ToolRegistry) error {
 	def := schema.ToolDef{Name: "goal_get", Source: schema.ToolSourceLocal, Description: "Read quoted goal history, evidence refs and assistant claims. Use goal_list for IDs. Does not select, authorize or approve. Source numbers refer to the ordered covered message list.", Parameters: map[string]any{"type": "object", "required": []string{"id"}, "properties": map[string]any{
 		"id": map[string]string{"type": "string"}, "revision": map[string]string{"type": "integer"}, "offset": map[string]string{"type": "integer"},
 	}}}
-	return reg.Register(def, func(ctx context.Context, _, args string) (schema.ToolResult, error) {
+	return tool.RegisterWithEffect(reg, def, func(ctx context.Context, _, args string) (schema.ToolResult, error) {
 		var q struct {
 			ID       string
 			Revision uint64
@@ -152,5 +152,5 @@ func RegisterLookup(reg tool.ToolRegistry) error {
 			return schema.ToolResult{}, fmt.Errorf("goal history: %w", err)
 		}
 		return schema.TextResult("", string(b)), nil
-	})
+	}, tool.EffectRead)
 }

@@ -24,9 +24,9 @@ cli 是 vv 的**默认形态**:一个常驻的交互式终端会话,用户在此
 
 | 规则 ID | 名称 | 描述 | 对照 prd |
 |---------|------|------|----------|
-| **CLI-R1** | 四模式授权语义 | 工具授权由权限模式 + 工具 `read_only` 属性共同决定:`default`=只读自动放行、写/执行弹确认;`accept-edits`=额外自动放行 `write`/`edit`,bash 仍确认;`auto`=全部放行无确认;`plan`=只读放行、写/执行**自动拒绝**。`read_only` 工具在 default/accept-edits/plan 三模式下恒自动放行。 | PERM-02/03/04, dict-permission-mode |
+| **CLI-R1** | 四模式授权语义 | 依据本地 Effect 与运行模式判定。default 放行读取及清单、记忆更新，accept-edits 额外放行文件编辑，auto 跳过交互确认，plan 拒绝其他操作。命令分类和受管目标限制独立生效。 | PERM-02/03/04, dict-permission-mode |
 | **CLI-R2** | plan 模式只读 | `plan` 模式下非只读工具被**显式拒绝**并回传可读错误("Tool X is not permitted in plan mode"),而非静默丢弃,使代理可改换策略。这是 plan 模式存在的核心约束:看代码不动手。 | PERM-03, CLICONF-02 |
-| **CLI-R3** | Allow Always 作用域 | 用户选 "Allow Always" 将工具名加入 `session_allowed_tools`,后续同名工具调用在**本会话内**免确认。该集合**不跨会话**——避免一次临时 yes 永久放权。 | PERM-05, dict-confirmation-action |
+| **CLI-R3** | Allow Always 作用域 | 本会话内按工具名与 Effect 共同匹配。危险命令、未知声明及外部 MCP 不提供会话授权。 | PERM-05, dict-confirmation-action |
 | **CLI-R4** | 运行时切换清空允许集 | `/permission <mode>` 运行时切换权限模式时,**清空** `session_allowed_tools`,确保新模式策略完整生效。`/permission`(无参)仅显示当前模式。 | PERM-08, runtime-permission-mode-switch |
 | **CLI-R5** | bash 分级与模式正交 | bash 命令先经风险分类器(safe/caution/dangerous/blocked),该判定**先于**任何模式检查:`blocked` 在含 `auto` 的所有模式下硬拒绝且不弹窗;`safe` 在非 plan 模式下免对话放行;`dangerous` **每次**调用都重新确认且永不获得会话级放行(即使 bash 在 `session_allowed_tools` 中),且确认对话框不提供 "Allow Always"。 | PERM-10/11/12, CLICONF-04 |
 | **CLI-R6** | 非交互模式 ask_user 失败 | 非交互模式(`-p` / `-eval`,无终端)下:`ask_user` 工具调用**不弹对话框**,立即返回固定降级消息让模型自行决断;权限确认同理降级(无人可点 → 危险操作按拒绝处理)。`-p` 与 `--mode http\|mcp`、`-eval` 互斥。 | ASKUSR-04, PERM-09, dict-permission-mode |
@@ -125,7 +125,7 @@ cli 自身向用户**呈现**(非发布)的系统通知:welcome、取消通知�
 | 确认动作 | 确认对话框三选项:allow / allow_always / deny | 见 CLI-R3 |
 | CLI 会话状态 | 6 态生命周期:idle / processing / awaiting_confirmation / awaiting_user_input / compressing / shutting_down | 见状态机 |
 | CLI 消息角色 | 9 值消息来源/类型 | 见 [models.md](models.md) |
-| session_allowed_tools | 经 "Allow Always" 授权的工具名集合;会话内有效,切换模式或退出时清空 | 见 CLI-R3/R4 |
+| session_allowed_tools | 经 "Allow Always" 授权的工具名与 Effect 组合;会话内有效,切换模式或退出时清空 | 见 CLI-R3/R4 |
 | 非交互模式 | `-p` 单提示 / `-eval` 评测;无 TUI、无终端、无确认对话框 | 见 CLI-R6 |
 
 ## 受管会话目标

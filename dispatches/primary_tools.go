@@ -116,7 +116,7 @@ func RegisterDelegateTools(reg tool.ToolRegistry, subAgents map[string]agent.Age
 
 		handler := newDelegateHandler(ag)
 
-		if err := registerIfAbsent(reg, def, handler); err != nil {
+		if err := registerIfAbsent(reg, def, handler, tool.EffectDelegate); err != nil {
 			return fmt.Errorf("register delegate tool %q: %w", def.Name, err)
 		}
 	}
@@ -408,7 +408,7 @@ func RegisterPlanTaskTool(reg tool.ToolRegistry, exec PlanExecutor) error {
 
 	handler := newPlanTaskHandler(exec)
 
-	if err := registerIfAbsent(reg, def, handler); err != nil {
+	if err := registerIfAbsent(reg, def, handler, tool.EffectPlan); err != nil {
 		return fmt.Errorf("register plan_task tool: %w", err)
 	}
 
@@ -463,7 +463,12 @@ func newPlanTaskHandler(exec PlanExecutor) tool.ToolHandler {
 // never silently overwrite a previously installed handler with the same name;
 // for wrapped ToolRegistry implementations that lack the method, falls back
 // to Register.
-func registerIfAbsent(reg tool.ToolRegistry, def schema.ToolDef, handler tool.ToolHandler) error {
+func registerIfAbsent(reg tool.ToolRegistry, def schema.ToolDef, handler tool.ToolHandler, effect tool.Effect) error {
+	if r, ok := reg.(interface {
+		RegisterIfAbsentWithEffect(schema.ToolDef, tool.ToolHandler, tool.Effect) error
+	}); ok {
+		return r.RegisterIfAbsentWithEffect(def, handler, effect)
+	}
 	type ifAbsent interface {
 		RegisterIfAbsent(schema.ToolDef, tool.ToolHandler) error
 	}
@@ -472,5 +477,5 @@ func registerIfAbsent(reg tool.ToolRegistry, def schema.ToolDef, handler tool.To
 		return r.RegisterIfAbsent(def, handler)
 	}
 
-	return reg.Register(def, handler)
+	return tool.RegisterWithEffect(reg, def, handler, effect)
 }

@@ -41,8 +41,9 @@ type streamDoneMsg struct {
 
 // confirmRequestMsg signals that a tool call needs user confirmation.
 type confirmRequestMsg struct {
-	toolName  string
-	arguments string
+	singleApproval bool
+	toolName       string
+	arguments      string
 
 	// Classification fields are populated for bash commands when a classifier
 	// is configured; empty otherwise. tier is one of "caution" | "dangerous".

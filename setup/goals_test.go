@@ -2,12 +2,14 @@ package setup
 
 import (
 	"context"
+	"io"
 	"testing"
 
 	"github.com/vogo/largemodel/schema"
 	"github.com/vogo/vage/session/goal"
 	"github.com/vogo/vage/session/tree"
 	"github.com/vogo/vage/tool"
+	"github.com/vogo/vv/debugs"
 	"github.com/vogo/vv/internal/sessionturn"
 )
 
@@ -141,5 +143,42 @@ func TestManagedWritesRequireLiveTurn(t *testing.T) {
 	check(stale, true)
 	if calls != 1 {
 		t.Fatalf("write calls=%d", calls)
+	}
+}
+
+func TestGoalGateUsesDeclarationsAcrossWrappers(t *testing.T) {
+	r := tool.NewRegistry()
+	store := tree.NewMapTreeStore()
+	reg := goalRegistry{debugs.NewDebuggingToolRegistry(tool.NewTruncatingToolRegistry(r, 128), debugs.NewWriterSink(io.Discard)), store}
+	calls := 0
+	h := func(context.Context, string, string) (schema.ToolResult, error) {
+		calls++
+		return schema.TextResult("", "ok"), nil
+	}
+	for _, tc := range []struct {
+		name   string
+		effect tool.Effect
+		allow  bool
+	}{
+		{"new_inspector", tool.EffectRead, true},
+		{"delegate_to_alias", tool.EffectRead, true},
+		{"read", tool.EffectWrite, false},
+		{"glob", tool.EffectUnknown, false},
+		{"goal_list", tool.EffectBash, false},
+		{"goal_progress", tool.EffectProgress, false},
+		{"fetch", tool.EffectNetworkRead, false},
+		{"todo", tool.EffectSessionUpdate, false},
+		{"recall", tool.EffectStateRead, false},
+	} {
+		if err := tool.RegisterWithEffect(reg, schema.ToolDef{Name: tc.name, ReadOnly: true}, h, tc.effect); err != nil {
+			t.Fatal(err)
+		}
+		res, err := reg.Execute(t.Context(), tc.name, "{}")
+		if err != nil || res.IsError == tc.allow {
+			t.Fatal(tc.name, res, err)
+		}
+	}
+	if calls != 2 {
+		t.Fatal(calls)
 	}
 }

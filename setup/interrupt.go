@@ -9,6 +9,7 @@ import (
 
 	"github.com/vogo/vage/agent/taskagent"
 	"github.com/vogo/vage/interrupt"
+	"github.com/vogo/vage/tool"
 	"github.com/vogo/vage/tool/bash"
 	"github.com/vogo/vv/configs"
 	"github.com/vogo/vv/dispatches"
@@ -94,6 +95,11 @@ func (o *Options) ApplyInterrupt(fo *registries.FactoryOptions, profile registri
 	}
 	store, policy, ttl := o.Interrupt()
 	fo.InterruptStore = store
+	if scoped, ok := policy.(interface {
+		WithToolRegistry(tool.ToolRegistry) taskagent.InterruptPolicy
+	}); ok && fo.ToolRegistry != nil {
+		policy = scoped.WithToolRegistry(fo.ToolRegistry)
+	}
 	fo.InterruptPolicy = policy
 	fo.InterruptLeaseTTL = ttl
 }

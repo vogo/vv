@@ -29,7 +29,7 @@ const (
 type PermissionState struct {
 	mu               sync.Mutex
 	mode             configs.PermissionMode
-	sessionAllowed   map[string]bool
+	sessionAllowed   map[string]tool.Effect
 	executors        []*permissionExecutor
 	classifier       *bash.Classifier
 	pathGuardian     *bash.PathGuardian
@@ -40,7 +40,7 @@ type PermissionState struct {
 func NewPermissionState(mode configs.PermissionMode) *PermissionState {
 	return &PermissionState{
 		mode:           mode,
-		sessionAllowed: make(map[string]bool),
+		sessionAllowed: make(map[string]tool.Effect),
 	}
 }
 
@@ -68,7 +68,7 @@ func (s *PermissionState) SetMode(mode configs.PermissionMode) {
 	defer s.mu.Unlock()
 
 	s.mode = mode
-	s.sessionAllowed = make(map[string]bool)
+	s.sessionAllowed = make(map[string]tool.Effect)
 }
 
 // IsSessionAllowed returns true if the tool has been approved via "Allow Always".
@@ -76,7 +76,8 @@ func (s *PermissionState) IsSessionAllowed(name string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.sessionAllowed[name]
+	_, ok := s.sessionAllowed[name]
+	return ok
 }
 
 // AddSessionAllowed marks a tool as approved for the remainder of the session.
@@ -84,7 +85,23 @@ func (s *PermissionState) AddSessionAllowed(name string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.sessionAllowed[name] = true
+	s.sessionAllowed[name] = tool.EffectUnknown
+}
+
+// Session grants from the dialog must not transfer to a different effect
+// or an external tool reusing a local name. Explicit host grants retain
+// their name-wide meaning for declared tools.
+func (s *PermissionState) permits(name string, effect tool.Effect) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	allowed, ok := s.sessionAllowed[name]
+	return ok && effect != tool.EffectUnknown && (allowed == effect || allowed == tool.EffectUnknown)
+}
+
+func (s *PermissionState) remember(name string, effect tool.Effect) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessionAllowed[name] = effect
 }
 
 // RegisterExecutor registers a permissionExecutor with the state.
@@ -153,6 +170,8 @@ func (s *PermissionState) IsNonInteractive() bool {
 // classification from permissionExecutor.Execute into the confirm callback.
 type bashClassificationKey struct{}
 
+type singleApprovalKey struct{}
+
 // withBashClassification attaches a classification to ctx.
 func withBashClassification(ctx context.Context, cls bash.Classification) context.Context {
 	return context.WithValue(ctx, bashClassificationKey{}, cls)
@@ -184,14 +203,17 @@ func (p *permissionExecutor) Execute(ctx context.Context, name, args string) (sc
 
 	hasClassification := false
 
-	if name == "bash" {
+	ctx, effect := tool.BindEffect(ctx, p.ToolRegistry, name)
+	if effect == tool.EffectBash {
 		if cls, ok := tryClassifyBashMerged(p.state.Classifier(), p.state.PathGuardian(), args); ok {
 			switch cls.Tier {
 			case bash.TierBlocked:
 				return schema.ErrorResult("",
 					fmt.Sprintf("bash command blocked by rule %q: %s", cls.Rule, cls.Reason)), nil
 			case bash.TierSafe:
-				return p.ToolRegistry.Execute(ctx, name, args)
+				if p.state.Mode() != configs.PermissionModePlan {
+					return p.ToolRegistry.Execute(ctx, name, args)
+				}
 			case bash.TierDangerous:
 				if p.state.IsNonInteractive() && !interrupt.IsApprovedCall(ctx, interrupt.ExecutingCallID(ctx)) {
 					return schema.ErrorResult("",
@@ -215,23 +237,18 @@ func (p *permissionExecutor) Execute(ctx context.Context, name, args string) (sc
 		return p.ToolRegistry.Execute(ctx, name, args)
 	}
 
-	// 2. Look up tool definition to check ReadOnly.
-	def, found := p.Get(name)
-	readOnly := found && def.ReadOnly
-
-	// 3. Plan mode: reject non-read-only tools.
-	if mode == configs.PermissionModePlan && !readOnly {
-		return schema.ErrorResult("",
-			fmt.Sprintf("Tool %q is not permitted in plan mode (read-only).", name)), nil
-	}
-
-	// 4. Read-only tools are always approved in default/accept-edits/plan modes.
-	if readOnly {
+	// CLI plan mode allows updates to checklists and memory. Managed goal
+	// restrictions run separately and can still deny them.
+	switch effect {
+	case tool.EffectRead, tool.EffectStateRead, tool.EffectNetworkRead, tool.EffectSessionUpdate:
 		return p.ToolRegistry.Execute(ctx, name, args)
+	}
+	if mode == configs.PermissionModePlan {
+		return schema.ErrorResult("", fmt.Sprintf("Tool %q is not permitted in plan mode (read-only).", name)), nil
 	}
 
 	// 5. Accept-edits mode: also approve write and edit.
-	if mode == configs.PermissionModeAcceptEdits && (name == "write" || name == "edit") {
+	if mode == configs.PermissionModeAcceptEdits && effect == tool.EffectFileEdit {
 		return p.ToolRegistry.Execute(ctx, name, args)
 	}
 
@@ -239,12 +256,13 @@ func (p *permissionExecutor) Execute(ctx context.Context, name, args string) (sc
 	//    so they re-prompt every invocation; an earlier "Allow Always" on the
 	//    bash tool must not silently approve a later dangerous call.
 	isDangerous := hasClassification && classification.Tier == bash.TierDangerous
-	if p.state.IsSessionAllowed(name) && !isDangerous {
+	if p.state.permits(name, effect) && !isDangerous {
 		return p.ToolRegistry.Execute(ctx, name, args)
 	}
 
-	// 7. Show confirmation dialog.
-	action, err := p.confirmFn(ctx, name, args)
+	// Unknown and external tools cannot reuse an approval on the next call.
+	single := isDangerous || effect == tool.EffectUnknown
+	action, err := p.confirmFn(context.WithValue(ctx, singleApprovalKey{}, single), name, args)
 	if err != nil {
 		return schema.ErrorResult("", err.Error()), nil
 	}
@@ -254,8 +272,8 @@ func (p *permissionExecutor) Execute(ctx context.Context, name, args string) (sc
 		// Never upgrade a dangerous invocation to session-wide approval,
 		// even if the caller somehow returns AllowAlways. The dialog should
 		// not offer that option in the first place; this is defense in depth.
-		if !isDangerous {
-			p.state.AddSessionAllowed(name)
+		if !single {
+			p.state.remember(name, effect)
 		}
 
 		return p.ToolRegistry.Execute(ctx, name, args)
@@ -316,4 +334,12 @@ func (m *model) handlePermissionCommand(args []string) tea.Cmd {
 	ps.SetMode(mode)
 
 	return m.printSystem(fmt.Sprintf("Permission mode changed to %s.", mode))
+}
+
+func (p *permissionExecutor) BindEffect(ctx context.Context, name string) (context.Context, tool.Effect) {
+	return tool.BindEffect(ctx, p.ToolRegistry, name)
+}
+
+func (p *permissionExecutor) RegisterWithEffect(def schema.ToolDef, h tool.ToolHandler, effect tool.Effect) error {
+	return tool.RegisterWithEffect(p.ToolRegistry, def, h, effect)
 }

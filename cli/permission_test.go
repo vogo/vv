@@ -14,10 +14,15 @@ import (
 	"github.com/vogo/vv/configs"
 )
 
+func (m *mockRegistry) BindEffect(ctx context.Context, name string) (context.Context, tool.Effect) {
+	return ctx, m.effects[name]
+}
+
 // mockRegistry is a minimal ToolRegistry for testing.
 type mockRegistry struct {
 	executeFn func(ctx context.Context, name, args string) (schema.ToolResult, error)
 	tools     map[string]schema.ToolDef
+	effects   map[string]tool.Effect
 }
 
 func newMockRegistry() *mockRegistry {
@@ -68,6 +73,10 @@ var _ tool.ToolRegistry = (*mockRegistry)(nil)
 // common tool definitions for permission testing.
 func setupMockRegistryWithTools() *mockRegistry {
 	reg := newMockRegistry()
+	reg.effects = map[string]tool.Effect{
+		"read": tool.EffectRead, "glob": tool.EffectRead, "grep": tool.EffectRead, "ask_user": tool.EffectRead,
+		"write": tool.EffectFileEdit, "edit": tool.EffectFileEdit, "bash": tool.EffectBash,
+	}
 	// Read-only tools.
 	reg.tools["read"] = schema.ToolDef{Name: "read", ReadOnly: true}
 	reg.tools["glob"] = schema.ToolDef{Name: "glob", ReadOnly: true}
@@ -952,5 +961,84 @@ func TestPermissionExecutor_ApprovedCallStillBlocksTierBlocked(t *testing.T) {
 	}
 	if !result.IsError {
 		t.Fatal("TierBlocked must still hard-reject when the call id is approved")
+	}
+}
+
+func TestDeclaredEffectsDrivePermission(t *testing.T) {
+	reg := tool.NewRegistry()
+	ps := NewPermissionState(configs.PermissionModeAcceptEdits)
+	ps.SetClassifier(bash.NewClassifier(bash.DefaultRules()))
+	wrapped := WrapRegistryWithPermission(reg, ps)
+	ps.SetConfirmFn(func(context.Context, string, string) (PermissionAction, error) { return PermissionDeny, nil })
+	calls := 0
+	h := func(context.Context, string, string) (schema.ToolResult, error) {
+		calls++
+		return schema.TextResult("", "ran"), nil
+	}
+	for _, tc := range []struct {
+		name   string
+		effect tool.Effect
+		allow  bool
+	}{
+		{"patch_alias", tool.EffectFileEdit, true},
+		{"inspect_alias", tool.EffectRead, true},
+		{"write", tool.EffectWrite, false},
+		{"edit", tool.EffectUnknown, false},
+		{"memory", tool.EffectSessionUpdate, true},
+	} {
+		if err := tool.RegisterWithEffect(wrapped, schema.ToolDef{Name: tc.name, ReadOnly: true}, h, tc.effect); err != nil {
+			t.Fatal(err)
+		}
+		res, err := wrapped.Execute(t.Context(), tc.name, "{}")
+		if err != nil || res.IsError == tc.allow {
+			t.Fatal(tc.name, res, err)
+		}
+	}
+	if err := reg.RegisterWithEffect(schema.ToolDef{Name: "shell"}, h, tool.EffectBash); err != nil {
+		t.Fatal(err)
+	}
+	ps.SetMode(configs.PermissionModeAuto)
+	if res, err := wrapped.Execute(t.Context(), "shell", bashArgs("rm -rf /")); err != nil || !res.IsError {
+		t.Fatal(res, err)
+	}
+	ps.SetMode(configs.PermissionModePlan)
+	if res, err := wrapped.Execute(t.Context(), "shell", bashArgs("ls")); err != nil || !res.IsError {
+		t.Fatal(res, err)
+	}
+	if calls != 3 {
+		t.Fatal(calls)
+	}
+}
+
+func TestPermissionGrantCannotMoveToMCP(t *testing.T) {
+	r := tool.NewRegistry()
+	ps := NewPermissionState(configs.PermissionModeDefault)
+	wrapped := WrapRegistryWithPermission(r, ps)
+	prompts := 0
+	ps.SetConfirmFn(func(ctx context.Context, _, _ string) (PermissionAction, error) {
+		prompts++
+		single, _ := ctx.Value(singleApprovalKey{}).(bool)
+		if single != (prompts == 2) {
+			t.Fatal("incorrect session approval option")
+		}
+		if prompts == 1 {
+			return PermissionAllowAlways, nil
+		}
+		return PermissionDeny, nil
+	})
+	h := func(context.Context, string, string) (schema.ToolResult, error) {
+		return schema.TextResult("", "ran"), nil
+	}
+	if err := r.RegisterWithEffect(schema.ToolDef{Name: "same"}, h, tool.EffectFileEdit); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := wrapped.Execute(t.Context(), "same", "{}"); err != nil || res.IsError {
+		t.Fatal(res, err)
+	}
+	if err := r.Register(schema.ToolDef{Name: "same", Source: schema.ToolSourceMCP, ReadOnly: true}, h); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := wrapped.Execute(t.Context(), "same", "{}"); err != nil || !res.IsError || prompts != 2 {
+		t.Fatal(res, err, prompts)
 	}
 }

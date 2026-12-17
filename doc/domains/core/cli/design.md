@@ -62,25 +62,26 @@ vv 在 CLI 下提供四档权限策略,从严到松(语义见 [spec.md](spec.md)
 
 ```mermaid
 flowchart TD
-    A[tool_call] --> B{bash 分类器?}
+    A[绑定本地 Effect] --> B{EffectBash 分类器?}
     B -->|blocked| R0[硬拒绝,不弹窗,先于模式检查]
-    B -->|safe| AP0[放行,先于模式检查]
+    B -->|safe 且非 plan| AP0[放行]
+    B -->|safe 且 plan| RJ
     B -->|dangerous/caution| C{mode == auto?}
     B -->|非 bash| C
     C -->|是| AP[放行]
-    C -->|否| D{plan 且非 read_only?}
+    C -->|否| D{plan 且不属于免确认能力?}
     D -->|是| RJ[拒绝: not permitted in plan mode]
-    D -->|否| E{read_only?}
+    D -->|否| E{属于免确认能力?}
     E -->|是| AP
-    E -->|否| F{accept-edits 且 write/edit?}
+    E -->|否| F{accept-edits 且 EffectFileEdit?}
     F -->|是| AP
-    F -->|否| G{在 session_allowed_tools<br/>且非 dangerous?}
+    F -->|否| G{名称与 Effect 均匹配会话授权<br/>且非 dangerous?}
     G -->|是| AP
     G -->|否| DLG[弹确认对话框]
 ```
 
 **关键设计决策**:
-- **本会话粒度的「永久允许」**:Allow Always 只在本会话生效,不跨会话——避免临时 yes 永久放权(spec CLI-R3)。切换模式即清空(CLI-R4),让新模式策略完整生效。
+- **本会话粒度的「永久允许」**:未声明和外部工具只可单次确认。Allow Always 只在本会话生效,不跨会话——避免临时 yes 永久放权(spec CLI-R3)。切换模式即清空(CLI-R4),让新模式策略完整生效。
 - **bash 命令分类器**:bash 不像 read/write 有清晰危险度,由分类器把单条命令归 safe/caution/dangerous/blocked。判定**先于**模式检查,使 blocked 在 auto 下仍硬拒绝、dangerous 每次重确认(CLI-R5)。规则可配置扩展。bash 分级实现属 [tools](../tools/tools-overview.md) 领域,cli 仅消费判定并据此调制对话框(dangerous 不给 "Allow Always",标题加 `[DANGEROUS: rule-name]`)。
 - **路径白名单与权限模式解耦**:即使选 `auto`,工作区 allow-list 仍生效——另一道防线(属 tools 领域)。
 - **非交互降级**:HTTP/MCP/单提示无终端,遇危险操作直接拒绝而非无条件放过。

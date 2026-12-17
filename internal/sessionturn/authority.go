@@ -3,6 +3,7 @@ package sessionturn
 import (
 	"github.com/vogo/vage/session/goal"
 	"github.com/vogo/vage/session/tree"
+	"github.com/vogo/vage/tool"
 	"github.com/vogo/vv/internal/goalintent"
 )
 
@@ -26,6 +27,23 @@ func (a Authority) CanWrite() bool          { return a.Mode == Work }
 func (a Authority) CanDelegate() bool       { return a.Mode == Work }
 func (a Authority) CanCreatePlan() bool     { return a.Mode == Work }
 func (a Authority) CanRecordProgress() bool { return a.Mode == ReadOnlyWork || a.Mode == Work }
+
+// Allows maps local declarations to the current turn. Unclassified and
+// external tools require the same authority as a write.
+func (a Authority) Allows(effect tool.Effect) bool {
+	switch effect {
+	case tool.EffectRead:
+		return true
+	case tool.EffectProgress:
+		return a.CanRecordProgress()
+	case tool.EffectDelegate:
+		return a.CanDelegate()
+	case tool.EffectPlan:
+		return a.CanCreatePlan()
+	default:
+		return a.CanWrite()
+	}
+}
 
 func authorityFor(s goal.Scope) Authority {
 	a := Authority{SessionID: s.Tree.SessionID}

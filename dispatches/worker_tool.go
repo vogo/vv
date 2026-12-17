@@ -219,7 +219,7 @@ func RegisterSpawnWorkerTool(reg tool.ToolRegistry, spawner WorkerSpawner) (*Spa
 		Source:      schema.ToolSourceLocal,
 	}
 
-	if err := registerIfAbsent(reg, def, handler); err != nil {
+	if err := registerIfAbsent(reg, def, handler, tool.EffectDelegate); err != nil {
 		return nil, fmt.Errorf("register spawn_worker tool: %w", err)
 	}
 
@@ -242,7 +242,7 @@ func (t *SpawnWorkerTool) Refresh(reg tool.ToolRegistry) error {
 		Parameters:  spawnWorkerParameters(opts),
 		Source:      schema.ToolSourceLocal,
 	}
-	return reg.Register(def, t.handler)
+	return tool.RegisterWithEffect(reg, def, t.handler, tool.EffectDelegate)
 }
 
 // newSpawnWorkerHandler returns the ToolHandler closure that derives and runs
