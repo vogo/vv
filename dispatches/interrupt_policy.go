@@ -6,6 +6,7 @@ import (
 	"github.com/vogo/largemodel/schema"
 	"github.com/vogo/vage/agent/taskagent"
 	"github.com/vogo/vage/interrupt"
+	"github.com/vogo/vage/tool"
 	"github.com/vogo/vage/tool/bash"
 	"github.com/vogo/vv/configs"
 )
@@ -15,6 +16,7 @@ import (
 // named type so ResumeInterrupt can type-assert InterruptWitness; wrapping
 // it as InterruptPolicyFunc would drop the snapshot.
 type dangerousBashPolicy struct {
+	registry    tool.ToolRegistry
 	classifier  *bash.Classifier
 	guardian    *bash.PathGuardian
 	fingerprint string
@@ -22,7 +24,7 @@ type dangerousBashPolicy struct {
 
 // NewDangerousBashPolicy returns an InterruptPolicy that flags bash tool
 // calls whose merged classifier+guardian tier is Dangerous. Blocked,
-// Caution, Safe, malformed args, and every other tool name are not
+// Caution, Safe, malformed args, and other effects are not
 // flagged — Blocked stays a hard reject at the permission/bash layer,
 // Caution keeps the existing confirm path, and non-bash tools never
 // gain a human gate from this policy.
@@ -34,18 +36,30 @@ type dangerousBashPolicy struct {
 // Intercept is side-effect free and must stay cheap: it runs on the ReAct
 // hot path once per tool-call iteration.
 func NewDangerousBashPolicy(classifier *bash.Classifier, guardian *bash.PathGuardian, fingerprint string) taskagent.InterruptPolicy {
+	// Standalone callers use the built-in declaration. Agent assembly binds
+	// the policy to each agent's actual registry below.
+	reg := tool.NewRegistry()
+	_ = bash.Register(reg)
 	return &dangerousBashPolicy{
+		registry:    reg,
 		classifier:  classifier,
 		guardian:    guardian,
 		fingerprint: fingerprint,
 	}
 }
 
+// WithToolRegistry keeps a shared policy immutable across agent factories.
+func (p *dangerousBashPolicy) WithToolRegistry(reg tool.ToolRegistry) taskagent.InterruptPolicy {
+	cp := *p
+	cp.registry = reg
+	return &cp
+}
+
 // Intercept implements taskagent.InterruptPolicy.
-func (p *dangerousBashPolicy) Intercept(_ context.Context, _ string, calls []schema.ToolCall) []string {
+func (p *dangerousBashPolicy) Intercept(ctx context.Context, _ string, calls []schema.ToolCall) []string {
 	var pending []string
 	for _, tc := range calls {
-		if tc.Name != "bash" {
+		if _, effect := tool.BindEffect(ctx, p.registry, tc.Name); effect != tool.EffectBash {
 			continue
 		}
 		cls, ok := configs.ClassifyBashArgs(p.classifier, p.guardian, tc.Arguments)

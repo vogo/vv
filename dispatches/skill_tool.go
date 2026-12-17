@@ -44,7 +44,7 @@ func RegisterUseSkillTool(reg tool.ToolRegistry, skills *registries.SkillRegistr
 		Source:      schema.ToolSourceLocal,
 	}
 
-	if err := registerIfAbsent(reg, def, handler); err != nil {
+	if err := registerIfAbsent(reg, def, handler, tool.EffectWrite); err != nil {
 		return nil, fmt.Errorf("register use_skill tool: %w", err)
 	}
 
@@ -70,7 +70,7 @@ func (t *UseSkillTool) Refresh(reg tool.ToolRegistry) error {
 		Parameters:  useSkillParameters(ids),
 		Source:      schema.ToolSourceLocal,
 	}
-	return reg.Register(def, t.handler)
+	return tool.RegisterWithEffect(reg, def, t.handler, tool.EffectWrite)
 }
 
 func useSkillDescription(ids []string) string {

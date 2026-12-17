@@ -232,6 +232,7 @@ func (a *App) wireConfirmFn() {
 
 	a.permissionState.SetConfirmFn(func(ctx context.Context, toolName, args string) (PermissionAction, error) {
 		msg := confirmRequestMsg{toolName: toolName, arguments: args}
+		msg.singleApproval, _ = ctx.Value(singleApprovalKey{}).(bool)
 		if cls, ok := BashClassificationFromContext(ctx); ok {
 			msg.tier = cls.Tier.String()
 			msg.rule = cls.Rule
@@ -1212,7 +1213,7 @@ func (m *model) handleConfirmRequest(msg confirmRequestMsg) (tea.Model, tea.Cmd)
 	}
 
 	options := []huh.Option[string]{huh.NewOption("Allow", "allow")}
-	if msg.tier != "dangerous" {
+	if !msg.singleApproval && msg.tier != "dangerous" {
 		options = append(options, huh.NewOption("Allow Always (this session)", "allow_always"))
 	}
 

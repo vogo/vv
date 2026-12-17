@@ -4,14 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
-	"strings"
 
 	"github.com/vogo/largemodel/schema"
 	"github.com/vogo/vage/session/goal"
 	"github.com/vogo/vage/session/tree"
 	"github.com/vogo/vage/tool"
 	"github.com/vogo/vv/compaction"
-	"github.com/vogo/vv/dispatches"
 	"github.com/vogo/vv/internal/goalintent"
 	"github.com/vogo/vv/internal/sessionturn"
 )
@@ -23,23 +21,14 @@ type goalRegistry struct {
 }
 
 func (g goalRegistry) Execute(ctx context.Context, name, args string) (schema.ToolResult, error) {
-	switch name {
-	case "read", "glob", "grep", "ask_user", "goal_list", "goal_get":
-	case "goal_progress": // The handler checks the binding even on direct calls.
-	default:
+	ctx, effect := tool.BindEffect(ctx, g.ToolRegistry, name)
+	if effect != tool.EffectRead {
 		auth, leave, err := sessionturn.JoinTool(ctx, g.store)
 		if err != nil {
 			return schema.ErrorResult("", "missing live goal turn"), nil
 		}
 		defer leave()
-		allowed := auth.CanWrite()
-		switch {
-		case name == dispatches.PrimaryToolPlanTask:
-			allowed = auth.CanCreatePlan()
-		case name == dispatches.PrimaryToolSpawnWorker || strings.HasPrefix(name, dispatches.PrimaryDelegateToolPrefix):
-			allowed = auth.CanDelegate()
-		}
-		if !allowed {
+		if !auth.Allows(effect) {
 			return schema.ErrorResult("", "no writable active goal for this turn"), nil
 		}
 	}
@@ -55,14 +44,14 @@ func registerGoals(reg tool.ToolRegistry, s tree.GoalStore) error {
 		Description: "List persistent session goals. Inspecting does not switch focus.",
 		Parameters:  map[string]any{"type": "object", "properties": map[string]any{}},
 	}
-	if err := reg.Register(list, func(ctx context.Context, _, _ string) (schema.ToolResult, error) {
+	if err := tool.RegisterWithEffect(reg, list, func(ctx context.Context, _, _ string) (schema.ToolResult, error) {
 		scope, ok := goal.FromContext(ctx)
 		if !ok {
 			return schema.ErrorResult("", "missing goal scope"), nil
 		}
 		data, err := json.Marshal(goal.List(scope.Tree))
 		return schema.TextResult("", string(data)), err
-	}); err != nil {
+	}, tool.EffectRead); err != nil {
 		return err
 	}
 	fields := map[string]any{
@@ -76,7 +65,7 @@ func registerGoals(reg tool.ToolRegistry, s tree.GoalStore) error {
 		Description: "Create a subtask (add_task with title), record next action (reason), evidence (criterion and ref), task status (id and status), or cursor (id) for the selected goal only. Cannot change goal scope or complete it.",
 		Parameters:  map[string]any{"type": "object", "required": []string{"op"}, "properties": fields, "additionalProperties": false},
 	}
-	return reg.Register(progress, func(ctx context.Context, _, args string) (schema.ToolResult, error) {
+	return tool.RegisterWithEffect(reg, progress, func(ctx context.Context, _, args string) (schema.ToolResult, error) {
 		auth, leave, err := sessionturn.JoinTool(ctx, s)
 		if err != nil {
 			return schema.ErrorResult("", "missing live goal turn"), nil
@@ -113,5 +102,13 @@ func registerGoals(reg tool.ToolRegistry, s tree.GoalStore) error {
 			return schema.ErrorResult("", err.Error()), nil
 		}
 		return schema.TextResult("", "recorded "+receipt.ID), nil
-	})
+	}, tool.EffectProgress)
+}
+
+func (g goalRegistry) BindEffect(ctx context.Context, name string) (context.Context, tool.Effect) {
+	return tool.BindEffect(ctx, g.ToolRegistry, name)
+}
+
+func (g goalRegistry) RegisterWithEffect(def schema.ToolDef, h tool.ToolHandler, effect tool.Effect) error {
+	return tool.RegisterWithEffect(g.ToolRegistry, def, h, effect)
 }

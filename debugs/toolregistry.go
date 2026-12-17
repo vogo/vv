@@ -56,6 +56,7 @@ func (d *DebuggingToolRegistry) Execute(ctx context.Context, name, args string) 
 	start := time.Now()
 
 	source := classifySource(name)
+	def, _ := d.Get(name)
 	d.sink.Emit(ctx, &Record{
 		Kind:          KindToolStart,
 		CorrelationID: corr,
@@ -65,7 +66,7 @@ func (d *DebuggingToolRegistry) Execute(ctx context.Context, name, args string) 
 		ToolName:      name,
 		ToolSource:    source,
 		Args:          args,
-		ReadOnly:      isReadOnly(name),
+		ReadOnly:      def.ReadOnly,
 	})
 
 	result, err := d.inner.Execute(ctx, name, args)
@@ -80,7 +81,7 @@ func (d *DebuggingToolRegistry) Execute(ctx context.Context, name, args string) 
 		Duration:      dur,
 		ToolName:      name,
 		ToolSource:    source,
-		ReadOnly:      isReadOnly(name),
+		ReadOnly:      def.ReadOnly,
 		Result:        toolResultText(result),
 	}
 
@@ -103,10 +104,7 @@ func toolResultText(r schema.ToolResult) string {
 	return sb.String()
 }
 
-var (
-	builtinTools  = map[string]bool{"bash": true, "read": true, "web_fetch": true, "web_search": true, "write": true, "edit": true, "glob": true, "grep": true}
-	readOnlyTools = map[string]bool{"read": true, "web_fetch": true, "web_search": true, "glob": true, "grep": true}
-)
+var builtinTools = map[string]bool{"bash": true, "read": true, "web_fetch": true, "web_search": true, "write": true, "edit": true, "glob": true, "grep": true}
 
 func classifySource(name string) string {
 	if builtinTools[name] {
@@ -120,6 +118,10 @@ func classifySource(name string) string {
 	return "mcp"
 }
 
-func isReadOnly(name string) bool {
-	return readOnlyTools[name]
+func (d *DebuggingToolRegistry) BindEffect(ctx context.Context, name string) (context.Context, tool.Effect) {
+	return tool.BindEffect(ctx, d.inner, name)
+}
+
+func (d *DebuggingToolRegistry) RegisterWithEffect(def schema.ToolDef, h tool.ToolHandler, effect tool.Effect) error {
+	return tool.RegisterWithEffect(d.inner, def, h, effect)
 }

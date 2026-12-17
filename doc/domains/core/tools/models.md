@@ -12,7 +12,7 @@
 | description | text | 是 | 给 LLM 看的能力描述,用于工具选择 |
 | parameters | structured | 是 | JSON Schema 入参定义,每个工具不同 |
 | source | enum(tool-source) | 是 | local(内建)/ mcp / agent;MVP 全为 local |
-| read_only | boolean | 是 | 是否仅读取观察而不改状态;决定 plan 模式可用性(TOOLS-R1) |
+| read_only | boolean | 是 | 工具描述提示。实际权限由注册表本地 Effect 决定，见 TOOLS-R1 |
 
 **关系**:与 Agent 多对多(经注册表);由 Configuration 提供构造参数(超时、工作目录)。
 

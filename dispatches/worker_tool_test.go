@@ -471,6 +471,9 @@ func TestSpawnWorkerTool_RefreshIncludesNewSkill(t *testing.T) {
 	if err := spawn.Refresh(wrapped); err != nil {
 		t.Fatal(err)
 	}
+	if _, effect := tool.BindEffect(t.Context(), wrapped, PrimaryToolSpawnWorker); effect != tool.EffectDelegate {
+		t.Fatal("refresh lost delegate effect")
+	}
 	def, ok := wrapped.Get(PrimaryToolSpawnWorker)
 	if !ok {
 		t.Fatal("spawn_worker missing")

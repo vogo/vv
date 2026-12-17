@@ -2,13 +2,18 @@ package setup
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/vogo/largemodel/schema"
+	"github.com/vogo/vage/tool"
+	"github.com/vogo/vage/tool/bash"
 	"github.com/vogo/vv/configs"
+	"github.com/vogo/vv/dispatches"
 	"github.com/vogo/vv/registries"
 )
 
@@ -182,5 +187,23 @@ func TestInstallInterrupt_AuditsUnknownVersionWithoutFailing(t *testing.T) {
 	}
 	if strings.Contains(log, ".lock") || strings.Contains(log, ".tmp") {
 		t.Fatalf("audit log counted a lock or tmp file: %s", log)
+	}
+}
+
+func TestInterruptUsesAgentEffects(t *testing.T) {
+	reg := tool.NewRegistry()
+	h := func(context.Context, string, string) (schema.ToolResult, error) { return schema.ToolResult{}, nil }
+	for name, effect := range map[string]tool.Effect{"shell": tool.EffectBash, "bash": tool.EffectRead} {
+		if err := reg.RegisterWithEffect(schema.ToolDef{Name: name}, h, effect); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opts := Options{InterruptPolicy: dispatches.NewDangerousBashPolicy(bash.NewClassifier(bash.DefaultRules()), nil, "fp")}
+	fo := registries.FactoryOptions{ToolRegistry: tool.NewTruncatingToolRegistry(reg, 128)}
+	opts.ApplyInterrupt(&fo, registries.ProfileFull)
+	const args = `{"command":"rm -rf ./dist"}`
+	got := fo.InterruptPolicy.Intercept(t.Context(), "s", []schema.ToolCall{{Name: "shell", ID: "danger", Arguments: args}, {Name: "bash", ID: "read", Arguments: args}})
+	if len(got) != 1 || got[0] != "danger" {
+		t.Fatal(got)
 	}
 }

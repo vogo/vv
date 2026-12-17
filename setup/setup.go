@@ -277,8 +277,7 @@ func New(
 		// Register ask_user for agents that should have it.
 		// Skip chat (direct conversation; no need for ask_user tool).
 		if opts != nil && opts.UserInteractor != nil && desc.ID != "chat" {
-			askuserTool := askuser.New(opts.UserInteractor, askuser.WithTimeout(opts.AskUserTimeout))
-			_ = toolReg.RegisterIfAbsent(askuserTool.ToolDef(), askuserTool.Handler())
+			_ = askuser.Register(toolReg, opts.UserInteractor, askuser.WithTimeout(opts.AskUserTimeout))
 		}
 
 		// Register todo_write for agents that have any tool capability. Chat
@@ -515,8 +514,7 @@ func buildPrimaryAssistant(
 
 	// ask_user — optional, mirrors the coder/researcher/reviewer wiring.
 	if opts != nil && opts.UserInteractor != nil {
-		askuserTool := askuser.New(opts.UserInteractor, askuser.WithTimeout(opts.AskUserTimeout))
-		_ = toolReg.RegisterIfAbsent(askuserTool.ToolDef(), askuserTool.Handler())
+		_ = askuser.Register(toolReg, opts.UserInteractor, askuser.WithTimeout(opts.AskUserTimeout))
 	}
 
 	// todo_write — share the same process-level store so Primary's plan
