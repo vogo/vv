@@ -9,7 +9,6 @@ import (
 	"slices"
 	"sync"
 
-	"github.com/vogo/largemodel/schema"
 	"github.com/vogo/vage/checkpoint"
 	"github.com/vogo/vv/sessionlogs"
 )
@@ -72,10 +71,8 @@ func (a *LocalArchive) Delete(ctx context.Context, id string) error {
 	return a.MapIterationStore.Delete(ctx, id)
 }
 
-type turnKey struct{}
-
 func (a *LocalArchive) Save(ctx context.Context, cp *checkpoint.Checkpoint) error {
-	t, ok := ctx.Value(turnKey{}).(sessionlogs.Turn)
+	t, ok := sessionlogs.TurnFromContext(ctx)
 	_, subagent := sessionlogs.RunFromContext(ctx)
 	if !ok || subagent || (cp != nil && cp.AgentID != "" && cp.AgentID != a.primary) {
 		return a.MapIterationStore.Save(ctx, cp)
@@ -88,31 +85,19 @@ func (a *LocalArchive) Save(ctx context.Context, cp *checkpoint.Checkpoint) erro
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	i := len(cp.Messages) - 1
-	for i >= 0 && cp.Messages[i].Role() != schema.RoleUser {
-		i--
-	}
-	if i < 0 {
-		return errors.New("no user input")
+	fresh, err := sessionlogs.ExtractTurnEntries(t, cp.Messages)
+	if err != nil {
+		return err
 	}
 	entries := a.entries[cp.SessionID]
-	for len(entries) > 0 && entries[len(entries)-1].ID == t.ID {
-		entries = entries[:len(entries)-1]
-	}
-	for j, m := range cp.Messages[i:] {
-		e, err := sessionlogs.Pending(t, m)
-		if err != nil {
-			return err
-		}
-		if j > 0 {
-			e.Key = fmt.Sprintf("%s/%d", e.Key, j)
-		}
-		entries = append(entries, e)
+	start := len(entries)
+	for start > 0 && entries[start-1].ID == t.ID {
+		start--
 	}
 	if err := a.MapIterationStore.Save(ctx, cp); err != nil {
 		return err
 	}
-	a.entries[cp.SessionID] = entries
+	a.entries[cp.SessionID] = append(entries[:start], fresh...)
 	return nil
 }
 

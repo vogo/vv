@@ -26,6 +26,15 @@ func WithTurn(ctx context.Context, t Turn) context.Context {
 	return context.WithValue(ctx, turnKey{}, &t)
 }
 
+// TurnFromContext shares the same attribution across archive backends.
+func TurnFromContext(ctx context.Context) (Turn, bool) {
+	t, _ := ctx.Value(turnKey{}).(*Turn)
+	if t == nil {
+		return Turn{}, false
+	}
+	return *t, true
+}
+
 type Entry struct {
 	Turn
 	Key     string
@@ -65,30 +74,70 @@ func (s *Store) History(ctx context.Context, id string) ([]Entry, error) {
 	var out []Entry
 	for _, k := range order {
 		r := turns[k]
-		start := 0
 		turn := Turn{ID: k}
 		if r.Turn != nil {
 			turn = *r.Turn
-			start = len(r.Msgs) - 1
-			for start >= 0 && snap.bodies[r.Msgs[start]].Role() != schema.RoleUser {
-				start--
-			}
-			if start < 0 {
-				return nil, errors.New("missing turn input")
-			}
 		}
-		for j, msgID := range r.Msgs[start:] {
-			m, ok := snap.bodies[msgID]
+		entries, err := extractEntries(turn, len(r.Msgs), r.Turn == nil, func(i int) (schema.Message, string, bool) {
+			id := r.Msgs[i]
+			m, ok := snap.bodies[id]
+			return m, id, ok
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, entries...)
+	}
+	return out, nil
+}
+
+// ExtractTurnEntries retains only the current input and its non-system suffix.
+func ExtractTurnEntries(turn Turn, messages []schema.Message) ([]Entry, error) {
+	return extractEntries(turn, len(messages), false, func(i int) (schema.Message, string, bool) { return messages[i], "", true })
+}
+
+// Walk backwards only through the current suffix. File-backed checkpoints may
+// reference a long prefix and already carry the IDs used by saved snapshots.
+func extractEntries(turn Turn, count int, legacy bool, at func(int) (schema.Message, string, bool)) ([]Entry, error) {
+	start := 0
+	if !legacy {
+		start = count - 1
+		for ; start >= 0; start-- {
+			m, _, ok := at(start)
 			if !ok {
 				return nil, errors.New("missing history body")
 			}
-			if m.Role() == schema.RoleSystem {
-				continue
+			if m.Role() == schema.RoleUser {
+				break
 			}
-			out = append(out, Entry{Turn: turn, Key: fmt.Sprintf("%s/%d/%s", k, j, msgID), Message: m})
+		}
+		if start < 0 {
+			return nil, errors.New("missing turn input")
 		}
 	}
+	out := make([]Entry, 0, count-start)
+	for i := start; i < count; i++ {
+		m, id, ok := at(i)
+		if !ok {
+			return nil, errors.New("missing history body")
+		}
+		if m.Role() == schema.RoleSystem {
+			continue
+		}
+		if id == "" {
+			var err error
+			id, _, err = messageID(m)
+			if err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, entryAt(turn, i-start, id, m))
+	}
 	return out, nil
+}
+
+func entryAt(t Turn, index int, id string, m schema.Message) Entry {
+	return Entry{Turn: t, Key: fmt.Sprintf("%s/%d/%s", t.ID, index, id), Message: m}
 }
 
 type Snapshot struct {
@@ -162,5 +211,5 @@ func (s *Store) CommitSnapshot(ctx context.Context, v Snapshot) error {
 // Pending identifies the input before the first checkpoint of this turn.
 func Pending(t Turn, m schema.Message) (Entry, error) {
 	id, _, err := messageID(m)
-	return Entry{Turn: t, Key: t.ID + "/0/" + id, Message: m}, err
+	return entryAt(t, 0, id, m), err
 }

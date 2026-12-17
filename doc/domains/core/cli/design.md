@@ -118,7 +118,7 @@ flowchart TD
 
 > `--tree <id>`、`--session` 为启动 flag 而非斜杠命令(`tree.go` / `resume.go`)。
 
-**会话恢复** 使用 --session 打开已有会话时，CLI 从 transcript 恢复近期消息。受管目标模式下，下一次请求只提交最新用户输入，由 Dispatcher 解析目标后重建历史，避免重复注入。
+**会话恢复** 使用 --session 打开已有会话时，CLI 从 transcript 恢复近期消息。受管目标模式下，下一次请求只提交最新用户输入，由 Dispatcher 调用 Session Turn Manager 解析目标后重建历史，避免重复注入。
 
 ## 7. 上下文压缩通知
 
@@ -142,3 +142,5 @@ flowchart TD
 | 确认 vs ask_user 超时 | **确认不超时 / ask_user 超时** | 授权需人明确决定;问答可在无人时降级继续 |
 | debug 输出 | **TUI 写文件 / -p 写 stderr** | 绝不污染 stdout 的 TUI 渲染 |
 | 可观测性数据源 | **统一事件总线旁路订阅** | 子系统未启用即零开销(零成本默认路径) |
+
+自然语言对话遵循[目标变更边界](../session/goals.md#自然语言变更边界)。当提示明确操作和目标 ID 时，可用 --goal list 查询后再提交。--goal apply 继续直接提交显式管理批次，不调用 Resolver。

@@ -144,7 +144,7 @@ func TestFailuresAndManual(t *testing.T) {
 	}}
 	c := New(a, g, llm, "m", configs.ContextConfig{ModelMaxContextTokens: 4096})
 	turn := sessionlogs.Turn{ID: "1", Goal: tr.Focus().ID, Revision: 1}
-	if err := a.Save(context.WithValue(ctx, turnKey{}, turn), &checkpoint.Checkpoint{SessionID: "s", Messages: []schema.Message{user("go"), assistant(strings.Repeat("a", 900))}}); err != nil {
+	if err := a.Save(sessionlogs.WithTurn(ctx, turn), &checkpoint.Checkpoint{SessionID: "s", Messages: []schema.Message{user("go"), assistant(strings.Repeat("a", 900))}}); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
@@ -214,7 +214,7 @@ func TestRapidSwitchAndVersionedRecovery(t *testing.T) {
 	}
 	store := func(id, text string) {
 		turn := sessionlogs.Turn{ID: id, Goal: ids[0], Revision: 1}
-		if err := a.Save(context.WithValue(ctx, turnKey{}, turn), &checkpoint.Checkpoint{SessionID: "s", Messages: []schema.Message{user("go"), assistant(text)}}); err != nil {
+		if err := a.Save(sessionlogs.WithTurn(ctx, turn), &checkpoint.Checkpoint{SessionID: "s", Messages: []schema.Message{user("go"), assistant(text)}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -284,7 +284,7 @@ func TestRevisionConflictAndNoGain(t *testing.T) {
 	g := tree.NewMapTreeStore()
 	tr := change(t, g, tree.Change{Op: "create", Title: "A"})
 	turn := sessionlogs.Turn{ID: "1", Goal: tr.Focus().ID, Revision: 1}
-	if err := a.Save(context.WithValue(ctx, turnKey{}, turn), &checkpoint.Checkpoint{SessionID: "s", Messages: []schema.Message{user("q"), assistant("a")}}); err != nil {
+	if err := a.Save(sessionlogs.WithTurn(ctx, turn), &checkpoint.Checkpoint{SessionID: "s", Messages: []schema.Message{user("q"), assistant("a")}}); err != nil {
 		t.Fatal(err)
 	}
 	calls := 0
@@ -421,5 +421,39 @@ func TestLongSessionResumeAfterThreeCompactions(t *testing.T) {
 	}
 	if strings.Contains(text, "unrelated C") || strings.Contains(text, "approved_by_user") {
 		t.Fatal("unrelated result or invented approval")
+	}
+}
+
+func TestArchiveTurnContract(t *testing.T) {
+	file, err := sessionlogs.New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := sessionlogs.Turn{ID: "turn", Goal: "goal", Revision: 2}
+	ctx := sessionlogs.WithTurn(t.Context(), turn)
+	input := user("request")
+	pending, err := sessionlogs.Pending(turn, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var key string
+	for _, a := range []interface {
+		Archive
+		Save(context.Context, *checkpoint.Checkpoint) error
+	}{file, NewLocalArchive("primary")} {
+		for _, answer := range []string{"draft", "final"} {
+			cp := &checkpoint.Checkpoint{SessionID: "s", Final: answer == "final", Messages: []schema.Message{user("previous"), assistant("old"), input, schema.NewSystemMessage(proto, "hidden"), assistant(answer)}}
+			if err := a.Save(ctx, cp); err != nil {
+				t.Fatal(err)
+			}
+		}
+		entries, err := a.History(ctx, "s")
+		if err != nil || len(entries) != 2 || entries[0].Key != pending.Key || entries[1].Message.Text() != "final" || entries[1].Revision != 2 || !strings.HasPrefix(entries[1].Key, "turn/2/") {
+			t.Fatalf("%T: %+v %v", a, entries, err)
+		}
+		if key != "" && key != entries[1].Key {
+			t.Fatal("different message keys")
+		}
+		key = entries[1].Key
 	}
 }

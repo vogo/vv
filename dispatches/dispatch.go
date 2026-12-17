@@ -15,6 +15,8 @@ import (
 	"github.com/vogo/vv/compaction"
 	"github.com/vogo/vv/configs"
 	"github.com/vogo/vv/hooks"
+	"github.com/vogo/vv/internal/goalintent"
+	"github.com/vogo/vv/internal/sessionturn"
 	"github.com/vogo/vv/registries"
 )
 
@@ -23,6 +25,7 @@ import (
 // (tool-free) Primary persona when recursion depth is exceeded. The
 // classical fastPath/intent/execute/summarize pipeline has been retired.
 type Dispatcher struct {
+	turns     *sessionturn.Manager
 	compactor *compaction.Coordinator
 	goals     tree.GoalStore
 	agent.Base
@@ -133,6 +136,13 @@ func New(
 		opt(d)
 	}
 
+	if d.goals != nil {
+		var history sessionturn.HistoryPreparer
+		if d.compactor != nil {
+			history = d.compactor
+		}
+		d.turns = sessionturn.New(d.goals, goalintent.ModelResolver{Caller: d.llm, Model: d.model}, history)
+	}
 	return d
 }
 
@@ -364,56 +374,40 @@ func (d *Dispatcher) SetFallbackAgent(a agent.Agent) {
 // Run implements agent.Agent. Forwards to the Primary Assistant; falls back
 // to the fallback agent only when recursion depth is exceeded.
 func (d *Dispatcher) Run(ctx context.Context, req *schema.RunRequest) (*schema.RunResponse, error) {
-	req = d.goalRequest(req)
-	ctx, release, err := d.goalTurn(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	ctx, req, err = d.prepareHistory(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	depth := DepthFrom(ctx)
-
-	if depth >= d.maxRecursionDepth {
-		return d.fallbackRun(ctx, req, nil)
-	}
-
-	if d.primaryAssistant == nil {
-		return nil, fmt.Errorf("dispatcher: primary assistant required (classical pipeline removed)")
-	}
-
-	return d.runPrimary(ctx, req)
+	var resp *schema.RunResponse
+	err := d.withTurn(ctx, req, func(ctx context.Context, req *schema.RunRequest, fallback bool) error {
+		var err error
+		if fallback {
+			resp, err = d.fallbackRun(ctx, req, nil)
+		} else {
+			resp, err = d.runPrimary(ctx, req)
+		}
+		return err
+	})
+	return resp, err
 }
 
-// RunStream implements agent.StreamAgent. Same semantics as Run; on the
-// depth-exceed fallback path the degraded Primary stream is relayed directly,
-// matching the main path shape (no phase or sub-agent envelope).
+// RunStream prepares and releases inside the producer, never at construction.
 func (d *Dispatcher) RunStream(ctx context.Context, req *schema.RunRequest) (*schema.RunStream, error) {
 	return schema.NewRunStream(ctx, agent.DefaultStreamBufferSize, func(ctx context.Context, send func(schema.Event) error) error {
-		req = d.goalRequest(req)
-		ctx, release, err := d.goalTurn(ctx, req)
-		if err != nil {
-			return err
-		}
-		defer release()
-		ctx, req, err = d.prepareHistory(ctx, req)
-		if err != nil {
-			return err
-		}
-		depth := DepthFrom(ctx)
+		return d.withTurn(ctx, req, func(ctx context.Context, req *schema.RunRequest, fallback bool) error {
+			if fallback {
+				return relayAgentStream(ctx, send, d.fallbackAgent, req)
+			}
+			return d.runPrimaryStream(ctx, send, req)
+		})
+	}), nil
+}
 
-		if depth >= d.maxRecursionDepth {
-			return relayAgentStream(ctx, send, d.fallbackAgent, req)
-		}
-
-		if d.primaryAssistant == nil {
+func (d *Dispatcher) withTurn(ctx context.Context, req *schema.RunRequest, run func(context.Context, *schema.RunRequest, bool) error) error {
+	depth := DepthFrom(ctx)
+	return d.turns.Within(ctx, req, depth > 0, func(ctx context.Context, p sessionturn.Prepared) error {
+		fallback := depth >= d.maxRecursionDepth
+		if !fallback && d.primaryAssistant == nil {
 			return fmt.Errorf("dispatcher: primary assistant required (classical pipeline removed)")
 		}
-
-		return d.runPrimaryStream(ctx, send, req)
-	}), nil
+		return run(ctx, p.Request, fallback)
+	})
 }
 
 // Compile-time interface checks.
@@ -422,18 +416,8 @@ var (
 	_ agent.StreamAgent = (*Dispatcher)(nil)
 )
 
-type changesKey struct{}
-
 func WithCompaction(c *compaction.Coordinator) Option {
 	return func(d *Dispatcher) { d.compactor = c }
 }
 
 func (d *Dispatcher) GoalCompactor() *compaction.Coordinator { return d.compactor }
-
-func (d *Dispatcher) prepareHistory(ctx context.Context, req *schema.RunRequest) (context.Context, *schema.RunRequest, error) {
-	if d.compactor == nil || DepthFrom(ctx) > 0 {
-		return ctx, req, nil
-	}
-	changes, _ := ctx.Value(changesKey{}).([]string)
-	return d.compactor.Prepare(ctx, req, changes)
-}

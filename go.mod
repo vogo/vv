@@ -11,7 +11,7 @@ require (
 	github.com/modelcontextprotocol/go-sdk v1.7.0
 	github.com/muesli/termenv v0.16.0
 	github.com/vogo/largemodel v0.9.0
-	github.com/vogo/vage v0.15.0
+	github.com/vogo/vage v0.15.1-0.20261217150031-e1182c6880f5
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.58.0
 )

@@ -7,6 +7,7 @@ import (
 	"github.com/vogo/largemodel/schema"
 	"github.com/vogo/vage/agent"
 	"github.com/vogo/vv/debugs"
+	"github.com/vogo/vv/internal/sessionturn"
 )
 
 // runPrimary is the non-streaming unified-mode entry point. It forwards the
@@ -77,16 +78,22 @@ func (d *Dispatcher) runPrimaryStream(
 // relevant facts through its read tools and baked them into the plan step
 // descriptions.
 func (d *Dispatcher) RunPlan(ctx context.Context, plan *Plan, req *schema.RunRequest) (*schema.RunResponse, error) {
-	if d.goals != nil {
-		bound, err := d.bindPlan(ctx, plan, req)
-		if err != nil {
-			return nil, err
-		}
-		req = bound
-	} else {
+	if d.goals == nil {
 		d.maybeMirrorPlanToTree(ctx, plan, req)
+		return d.runPlan(ctx, req, plan, nil, "")
 	}
-	return d.runPlan(ctx, req, plan, nil, "")
+	// plan_task is a child of the current turn. Validate the caller before
+	// mirroring, including when plan mirroring is disabled.
+	var resp *schema.RunResponse
+	err := d.turns.Within(ctx, req, true, func(ctx context.Context, p sessionturn.Prepared) error {
+		bound, err := d.bindPlan(ctx, plan, p)
+		if err != nil {
+			return err
+		}
+		resp, err = d.runPlan(ctx, bound, plan, nil, "")
+		return err
+	})
+	return resp, err
 }
 
 // Compile-time check: Dispatcher satisfies the PlanExecutor interface

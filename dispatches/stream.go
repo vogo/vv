@@ -7,6 +7,7 @@ import (
 
 	"github.com/vogo/largemodel/schema"
 	"github.com/vogo/vage/agent"
+	"github.com/vogo/vage/session/goal"
 )
 
 // relayAgentStream runs an agent and forwards its stream events unchanged.
@@ -24,6 +25,9 @@ func relayAgentStream(
 
 	sa, isStream := ag.(agent.StreamAgent)
 	if isStream {
+		if _, managed := goal.FromContext(ctx); managed {
+			return relayManagedStream(ctx, send, sa, req)
+		}
 		stream, err := sa.RunStream(ctx, req)
 		if err != nil {
 			return err
@@ -55,4 +59,29 @@ func relayAgentStream(
 	}
 
 	return nil
+}
+
+// Close only requests cancellation. Keep receiving until the inner producer
+// exits, so a failed send cannot release the session while it is still writing.
+func relayManagedStream(ctx context.Context, send func(schema.Event) error, sa agent.StreamAgent, req *schema.RunRequest) error {
+	child, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := sa.RunStream(child, req)
+	if err != nil {
+		return err
+	}
+	var sendErr error
+	err = stream.ForEach(func(ev schema.Event) error {
+		if sendErr == nil {
+			sendErr = send(ev)
+			if sendErr != nil {
+				cancel()
+			}
+		}
+		return nil
+	})
+	if sendErr != nil {
+		return sendErr
+	}
+	return err
 }

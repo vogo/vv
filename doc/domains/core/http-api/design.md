@@ -161,3 +161,5 @@ HTTP 与 MCP 都是"vv 暴露给远程"的形态,但语义不同:
 | budget(Tracker) | 可选 | 无 Tracker → budget 中间件与 `/v1/budget` 不挂(零成本) |
 | session / eval / vector 等子系统 | 可选 | 未启用 → 对应路由不挂或返 503 |
 | vage service | 必需 | 提供 `/` 入口、agent 注册、SSE 事件总线 |
+
+同步和流式对话共用[受管 Turn](../orchestration/design.md#受管-turn-生命周期)。客户端断开会请求取消，当前生产协程结束前同一会话仍可能忙。显式 goals/changes 维持原有 Batch 与回执协议，见[目标管理](../session/goals.md#http)。

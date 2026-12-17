@@ -215,3 +215,21 @@ Session Tree 和 `orchestrate.write_tree` 默认开启。受管模式下，`plan
 | DAG 谁来执行 | 复用 vage `orchestrate`,vv 只供 step + 映射器 | 避免在应用层重造编排引擎;基础库不绑死特定应用形态 |
 | 写树是否阻塞 | 辅助视图,失败仅告警 | 可观测能力不应影响业务关键路径(零成本默认原则) |
 | Fallback 的 summarize | 零调用静态 phase 占位 | SSE 消费者无需为两条物理路径写分支 |
+
+## 受管 Turn 生命周期
+
+Dispatcher.New 在应用全部 Option 后装配 internal/sessionturn.Manager。Run 和 RunStream 经 withTurn 共享深度判断与 Within。关闭 Goals 时直接传递原请求。受管顶层请求的执行顺序如下。
+
+1. 缺 SessionID 时复制请求并生成独立 ID。获取 GoalStore.Lease 后登记释放，读取树并校验旧格式、输入和回执。
+2. internal/goalintent 使用最新用户文本和有界目录生成提案，由宿主检查字段、操作对象和原文依据。明确继续可跳过模型。非空批次只调用一次 Apply，再读树并核对 Receipt.Version。
+3. 从同一快照选取焦点或临时查看对象。Authority 按值冻结 SessionID、GoalID、Revision 和模式。Inspect 只允许查看，ReadOnlyWork 还可记录自身进度，Work 才能写入、委派和创建计划。单轮只读在 Scope 中使用 Selected 与 GoalSpec 副本向 GoalSource 表达限制，持久化树不受影响。可选 HistoryPreparer 只在顶层运行一次，直接接收变更 ID。
+4. Dispatcher 路由到 Primary 或深度超限的 Fallback。RunPlan 使用嵌套进入时取得的 Authority，不重新解析目标。流式准备发生在 producer 内，错误经 Recv 返回。外层发送失败时取消内层并继续接收直到 producer 退出，再完成清理。
+5. 关闭轮次绑定，等待已进入的嵌套调用退出，最后释放 Lease。嵌套要求正深度、同 Manager、同会话、相同 Scope 和存活绑定，复用 Store 的可重入 Lease。单独传入 Scope 或 Depth 无效。自定义后端需支持相同 Context 的租约重入。异步任务不能带着父轮次权限脱离其生命周期。
+
+目标回执只覆盖非空目标批次。绑定调用者的 metadata.request_id 时沿用 turn- 加 SHA-256，缺失时生成随机键。已提交的键再次提交会返回冲突。Apply 报错后按原键查询，无法确认时停止。提交后准备或执行失败会保留目标变更并标明失败阶段，调用者应先查询现状。工具副作用和整轮执行没有自动去重保证。Transcript 的 Turn.ID 仍由 Coordinator.Prepare 生成，和批次请求键独立。
+
+### Turn 执行权
+
+internal/sessionturn/binding.go 在进入执行回调时保存 Authority、Scope 和父 Context 的取消信号。嵌套调度和受管工具共同检查绑定，父轮次取消后即使子调用使用 context.WithoutCancel 也不接受新操作。已进入的工具和子调用在返回时退出绑定，父轮次关闭入口后等待这些操作结束。已发出的外部副作用不会因此自动回滚。
+
+受管 RunPlan 作为子调用进入 Manager，缺少会话 ID 时继承父轮次的 ID，显式冲突在计划镜像和 DAG 执行前返回 ErrConflict。关闭 write_tree 不绕过这项检查。goal_progress 在自身 handler 检查绑定，允许 active 只读工作记录进度，拒绝 Inspect。普通写工具要求同一 GoalStore 上的可写绑定。
