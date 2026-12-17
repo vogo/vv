@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"strings"
 
 	"github.com/vogo/largemodel/schema"
 	"github.com/vogo/vage/session/goal"
 	"github.com/vogo/vage/session/tree"
 	"github.com/vogo/vage/tool"
 	"github.com/vogo/vv/compaction"
+	"github.com/vogo/vv/dispatches"
 	"github.com/vogo/vv/internal/goalintent"
 	"github.com/vogo/vv/internal/sessionturn"
 )
@@ -25,12 +27,19 @@ func (g goalRegistry) Execute(ctx context.Context, name, args string) (schema.To
 	case "read", "glob", "grep", "ask_user", "goal_list", "goal_get":
 	case "goal_progress": // The handler checks the binding even on direct calls.
 	default:
-		scope, leave, err := sessionturn.JoinTool(ctx, g.store)
+		auth, leave, err := sessionturn.JoinTool(ctx, g.store)
 		if err != nil {
 			return schema.ErrorResult("", "missing live goal turn"), nil
 		}
 		defer leave()
-		if scope.ReadOnly() {
+		allowed := auth.CanWrite()
+		switch {
+		case name == dispatches.PrimaryToolPlanTask:
+			allowed = auth.CanCreatePlan()
+		case name == dispatches.PrimaryToolSpawnWorker || strings.HasPrefix(name, dispatches.PrimaryDelegateToolPrefix):
+			allowed = auth.CanDelegate()
+		}
+		if !allowed {
 			return schema.ErrorResult("", "no writable active goal for this turn"), nil
 		}
 	}
@@ -68,12 +77,12 @@ func registerGoals(reg tool.ToolRegistry, s tree.GoalStore) error {
 		Parameters:  map[string]any{"type": "object", "required": []string{"op"}, "properties": fields, "additionalProperties": false},
 	}
 	return reg.Register(progress, func(ctx context.Context, _, args string) (schema.ToolResult, error) {
-		scope, leave, err := sessionturn.JoinTool(ctx, s)
+		auth, leave, err := sessionturn.JoinTool(ctx, s)
 		if err != nil {
 			return schema.ErrorResult("", "missing live goal turn"), nil
 		}
 		defer leave()
-		if scope.Inspect || scope.Selected == nil || scope.Selected.Status != tree.StatusActive {
+		if !auth.CanRecordProgress() {
 			return schema.ErrorResult("", "missing active goal"), nil
 		}
 		c, err := goalintent.Progress([]byte(args))
@@ -82,7 +91,7 @@ func registerGoals(reg tool.ToolRegistry, s tree.GoalStore) error {
 		}
 		switch c.Op {
 		case "progress", "evidence", "add_task":
-			c.ID = scope.Selected.ID
+			c.ID = auth.GoalID
 		case "task", "cursor":
 			if c.ID == "" {
 				return schema.ErrorResult("", "wrong goal"), nil
@@ -90,13 +99,13 @@ func registerGoals(reg tool.ToolRegistry, s tree.GoalStore) error {
 		default:
 			return schema.ErrorResult("", "unsupported progress operation"), nil
 		}
-		c.Revision = scope.Selected.Revision
-		id := scope.Tree.SessionID
+		c.Revision = auth.Revision
+		id := auth.SessionID
 		t, err := goal.Read(ctx, s, id)
 		if err != nil {
 			return schema.ErrorResult("", "cannot read goal"), nil
 		}
-		if t.Owner(c.ID) == nil || t.Owner(c.ID).ID != scope.Selected.ID {
+		if t.Owner(c.ID) == nil || t.Owner(c.ID).ID != auth.GoalID {
 			return schema.ErrorResult("", "wrong goal"), nil
 		}
 		receipt, err := s.Apply(ctx, id, tree.Batch{Expected: t.Version, RequestID: rand.Text(), Changes: []tree.Change{c}})

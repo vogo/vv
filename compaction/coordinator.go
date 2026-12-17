@@ -281,7 +281,7 @@ func (c *Coordinator) Prepare(ctx context.Context, req *schema.RunRequest, chang
 		turn.Goal = scope.Selected.ID
 		turn.Revision = scope.Selected.Revision
 	}
-	ctx = sessionlogs.WithTurn(context.WithValue(ctx, turnKey{}, turn), turn)
+	ctx = sessionlogs.WithTurn(ctx, turn)
 	cp := *req
 	last := req.Messages[len(req.Messages)-1]
 	cp.Messages = []schema.Message{last}

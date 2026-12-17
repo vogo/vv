@@ -149,6 +149,22 @@ func TestEphemeralReadOnly(t *testing.T) {
 			if scope.Inspect || scope.ReadOnly() != (i == 0) || scope.Tree.Focus().Goal.ReadOnly {
 				t.Fatal("wrong permission")
 			}
+			auth, leave, err := JoinTool(ctx, store)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer leave()
+			if auth != p.Authority || auth.CanWrite() != (i == 1) || !auth.CanRecordProgress() || auth.GoalID != scope.Selected.ID {
+				t.Fatal(auth)
+			}
+			if err := m.Within(ctx, request(text), true, func(_ context.Context, child Prepared) error {
+				if child.Authority != auth {
+					t.Fatal("nested authority changed")
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
 			return nil
 		})
 		if err != nil {
@@ -285,5 +301,19 @@ func TestDetachedContextCannotReenterCancelledTurn(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestAuthorityModes(t *testing.T) {
+	for _, tc := range []struct {
+		mode            Mode
+		write, progress bool
+	}{
+		{Inspect, false, false}, {ReadOnlyWork, false, true}, {Work, true, true}, {Mode(255), false, false},
+	} {
+		a := Authority{Mode: tc.mode}
+		if a.CanWrite() != tc.write || a.CanDelegate() != tc.write || a.CanCreatePlan() != tc.write || a.CanRecordProgress() != tc.progress {
+			t.Fatal(tc.mode)
+		}
 	}
 }

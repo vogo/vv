@@ -54,7 +54,12 @@ func TestGoalTurns(t *testing.T) {
 			t.Fatal("other goal lost")
 		}
 		plan := &Plan{Goal: "new plan", Steps: []PlanStep{{ID: "x", Description: "write"}}}
-		bound, err := d.bindPlan(ctx, plan, &schema.RunRequest{})
+		var bound *schema.RunRequest
+		err := d.turns.Within(ctx, &schema.RunRequest{}, true, func(ctx context.Context, p sessionturn.Prepared) error {
+			var err error
+			bound, err = d.bindPlan(ctx, plan, p)
+			return err
+		})
 		if err != nil || bound.SessionID != "s" {
 			t.Fatal(bound, err)
 		}

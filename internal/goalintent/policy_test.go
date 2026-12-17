@@ -144,3 +144,35 @@ func TestCreationAndQuestions(t *testing.T) {
 		}
 	}
 }
+
+func TestNewFocusSurvivesActivation(t *testing.T) {
+	s := tree.NewMapTreeStore()
+	r, err := s.Apply(t.Context(), "s", tree.Batch{RequestID: "seed", Changes: []tree.Change{{Op: "create", Title: "B", Pending: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr, err := s.GetTree(t.Context(), "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := Proposal{Changes: []intent{{Op: "create", Title: "A"}, {Op: "activate", ID: r.ID}, {Op: "pause", ID: r.ID}}}
+	var clarification *Clarification
+	if _, err = Decide(tr, "创建A，激活B，暂停当前目标", p); !errors.As(err, &clarification) {
+		t.Fatalf("expected clarification, got %v", err)
+	}
+	d, err := Decide(tr, "创建A，激活B，暂停B", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tr.Focus() != nil || tr.Nodes[r.ID].Status != tree.StatusPending || len(tr.Nodes) != 2 {
+		t.Fatal("preview mutated original")
+	}
+	_, err = s.Apply(t.Context(), "s", tree.Batch{RequestID: "apply", Expected: tr.Version, Changes: d.Changes})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.GetTree(t.Context(), "s")
+	if err != nil || after.Focus().Title != "A" || after.Nodes[r.ID].Status != tree.StatusPaused {
+		t.Fatal(after, err)
+	}
+}

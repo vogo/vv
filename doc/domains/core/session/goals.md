@@ -95,11 +95,11 @@ CLI 对话、HTTP 对话与 MCP Dispatcher 使用相同的意图协议。上面�
 
 refine 允许从明确分句提取新范围或追加约束，禁止模型移除约束、替换验收条件或解除只读。需放宽限制时通过显式管理命令提交。文字识别仅覆盖部分句式，自然语言仍可能误判。重要变更请核对 list 或 show。
 
-goal_progress 独立校验各操作的参数。progress 需要 reason，evidence 需要 criterion 和 ref，add_task 需要 title，task 需要 id 和 status，cursor 需要 id。宿主从当前 Scope 绑定 owner 与 Revision。临时查看不能记录进度，active 只读工作仍可记录进度。管理另一项目标不会自动授权推进当前目标。
+goal_progress 独立校验各操作的参数。progress 需要 reason，evidence 需要 criterion 和 ref，add_task 需要 title，task 需要 id 和 status，cursor 需要 id。宿主从存活轮次的 Authority 获取 owner 与 Revision。临时查看不能记录进度，active 只读工作仍可记录进度。管理另一项目标不会自动授权推进当前目标。
 
 ### 多条指令与写入校验
 
-已有目标按用户原文中的完整分句逐项核对，分句必须唯一且顺序一致。目标名 A 和 AB 可以出现在不同分句。用户说“取消 A，不要暂停 AB”时，单独的 cancel A 可以通过，包含 pause AB 的错误批次会整体拒绝。显式选择后，“当前任务”指向新焦点。修改其他目标的约束时不能附带隐式焦点切换，有现存焦点时应单独明确选择目标。
+已有目标按用户原文中的完整分句逐项核对，分句必须唯一且顺序一致。目标名 A 和 AB 可以出现在不同分句。用户说“取消 A，不要暂停 AB”时，单独的 cancel A 可以通过，包含 pause AB 的错误批次会整体拒绝。每条指令中的“当前任务”均按前序操作预演后的焦点解析。无焦点时创建 A 会选中 A，随后激活 B 仍保留 A 为焦点。此时若模型将“暂停当前目标”解释为暂停 B，系统要求澄清，整批不提交。明确说“暂停 B”可以通过。修改其他目标的约束时不能附带隐式焦点切换，有现存焦点时应单独明确选择目标。
 
 自然语言 replace 的 title 必须等于用户给出的新交付物，objective 可省略或与 title 相同，不能夹带 constraints 或 acceptance。复杂替换请走显式管理协议。宿主会拦截常见的否定创建、假设和引用示例。只读焦点下，新建独立目标需要不同且能在原文定位的标题。URL 查询参数和可选链中的半角问号不再单独触发问句判断。
 

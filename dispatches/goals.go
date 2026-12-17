@@ -7,22 +7,23 @@ import (
 	"github.com/vogo/largemodel/schema"
 	"github.com/vogo/vage/session/goal"
 	"github.com/vogo/vage/session/tree"
+	"github.com/vogo/vv/internal/sessionturn"
 )
 
 func WithGoals(s tree.GoalStore) Option { return func(d *Dispatcher) { d.goals = s } }
 
-func (d *Dispatcher) bindPlan(ctx context.Context, plan *Plan, req *schema.RunRequest) (*schema.RunRequest, error) {
-	scope, ok := goal.FromContext(ctx)
-	if !ok || req == nil || scope.ReadOnly() || plan == nil || len(plan.Steps) == 0 {
+func (d *Dispatcher) bindPlan(ctx context.Context, plan *Plan, p sessionturn.Prepared) (*schema.RunRequest, error) {
+	req, auth := p.Request, p.Authority
+	if req == nil || !auth.CanCreatePlan() || plan == nil || len(plan.Steps) == 0 {
 		return nil, tree.ErrTransition
 	}
 	cp := *req
-	cp.SessionID = scope.Tree.SessionID
+	cp.SessionID = auth.SessionID
 	if !d.writeTree {
 		return &cp, nil
 	}
-	g := scope.Selected
-	change := tree.Change{Op: "plan", ID: g.ID, Revision: g.Revision, Title: truncateBytes(planTitle(plan), maxTreeTitleBytes)}
+
+	change := tree.Change{Op: "plan", ID: auth.GoalID, Revision: auth.Revision, Title: truncateBytes(planTitle(plan), maxTreeTitleBytes)}
 	for _, s := range plan.Steps {
 		change.Steps = append(change.Steps, tree.Step{ID: s.ID, Title: truncateBytes(stepTitle(s), maxTreeTitleBytes), Summary: truncateBytes(s.Description, maxTreeSummaryBytes), Agent: s.Agent})
 	}

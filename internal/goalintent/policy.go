@@ -87,8 +87,16 @@ func Decide(t *tree.SessionTree, text string, p Proposal) (Decision, error) {
 	clauses := splitClauses(text)
 	uncertain := conditional.MatchString(text)
 	last := -1
-	focus := t.Focus()
+	if len(p.Changes) == 0 {
+		return out, nil
+	}
+	preview, err := tree.PreviewGoals(t)
+	if err != nil {
+		return Decision{}, err
+	}
 	for _, in := range p.Changes {
+		current := preview.View()
+		focus := current.Focus()
 		if in.Op == "create" {
 			if negativeCreate.MatchString(text) || hypotheticalCreate.MatchString(text) {
 				return Decision{}, clarify("create")
@@ -107,11 +115,11 @@ func Decide(t *tree.SessionTree, text string, p Proposal) (Decision, error) {
 		}
 		inherit := false
 		if in.Op != "create" {
-			n := t.Nodes[in.ID]
-			if n == nil || n.Goal == nil {
+			n := current.Nodes[in.ID]
+			if t.Nodes[in.ID] == nil || n == nil || n.Goal == nil {
 				return Decision{}, tree.ErrNotFound
 			}
-			idx := evidence(t, n, focus, clauses, in)
+			idx := evidence(current, n, focus, clauses, in)
 			if uncertain || idx <= last {
 				return Decision{}, clarify(in.Op)
 			}
@@ -122,26 +130,18 @@ func Decide(t *tree.SessionTree, text string, p Proposal) (Decision, error) {
 			if in.Select && focus != nil && focus != n {
 				return Decision{}, clarify("select")
 			}
-			if n == focus && (in.Op == "pause" || in.Op == "cancel") {
-				focus = nil
-			}
-			if in.Op == "select" || in.Op == "resume" || in.Select || (in.Op == "activate" && focus == nil) {
-				focus = n
-			}
 			if in.Op == "refine" && readOnly.MatchString(clause) {
 				ro := true
 				c.ReadOnly = &ro
 			}
 			inherit = in.Op == "replace" && n.Goal.ReadOnly
 		}
-		// A newly generated ID cannot be named by another proposal in
-		// this batch. Never resolve "current" back to the old goal.
-		if (in.Op == "create" && (focus == nil || in.Select)) || (in.Op == "replace" && (focus == nil || focus.ID == in.ID || in.Select)) {
-			focus = nil
-		}
 		if inherit || out.ReadOnly && (in.Op == "create" || in.Op == "replace") {
 			ro := true
 			c.ReadOnly = &ro
+		}
+		if _, err := preview.Step(c); err != nil {
+			return Decision{}, err
 		}
 		out.Changes = append(out.Changes, c)
 	}

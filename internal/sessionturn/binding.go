@@ -16,10 +16,7 @@ type binding struct {
 	owner     *Manager
 	done      <-chan struct{}
 	scope     goal.Scope
-	sessionID string
-	readOnly  bool
-	goalID    string
-	revision  uint64
+	authority Authority
 	mu        sync.Mutex
 	closed    bool
 	children  sync.WaitGroup
@@ -44,33 +41,30 @@ func (b *binding) close() {
 
 // JoinTool pins a live managed turn until the tool returns. Scope contains
 // mutable pointers, so compare authority with values captured at turn entry.
-func JoinTool(ctx context.Context, store tree.GoalStore) (goal.Scope, func(), error) {
+func JoinTool(ctx context.Context, store tree.GoalStore) (Authority, func(), error) {
 	b, _ := ctx.Value(bindingKey{}).(*binding)
 	if b == nil || b.owner.store != store {
-		return goal.Scope{}, nil, tree.ErrConflict
+		return Authority{}, nil, tree.ErrConflict
 	}
 	return b.enter(ctx)
 }
 
-func (b *binding) enter(ctx context.Context) (goal.Scope, func(), error) {
+func (b *binding) enter(ctx context.Context) (Authority, func(), error) {
 	if err := ctx.Err(); err != nil {
-		return goal.Scope{}, nil, err
+		return Authority{}, nil, err
 	}
 	// A child may have stripped cancellation with context.WithoutCancel.
 	select {
 	case <-b.done:
-		return goal.Scope{}, nil, context.Canceled
+		return Authority{}, nil, context.Canceled
 	default:
 	}
 	scope, ok := goal.FromContext(ctx)
-	if !ok || scope != b.scope || scope.Tree == nil || scope.Tree.SessionID != b.sessionID || scope.ReadOnly() != b.readOnly {
-		return goal.Scope{}, nil, tree.ErrConflict
-	}
-	if g := scope.Selected; g != nil && (g.ID != b.goalID || g.Revision != b.revision) {
-		return goal.Scope{}, nil, tree.ErrConflict
+	if !ok || scope != b.scope || scope.Tree == nil || authorityFor(scope) != b.authority {
+		return Authority{}, nil, tree.ErrConflict
 	}
 	if !b.join() {
-		return goal.Scope{}, nil, tree.ErrConflict
+		return Authority{}, nil, tree.ErrConflict
 	}
-	return scope, b.children.Done, nil
+	return b.authority, b.children.Done, nil
 }

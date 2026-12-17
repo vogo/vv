@@ -86,7 +86,7 @@ func (d *Dispatcher) RunPlan(ctx context.Context, plan *Plan, req *schema.RunReq
 	// mirroring, including when plan mirroring is disabled.
 	var resp *schema.RunResponse
 	err := d.turns.Within(ctx, req, true, func(ctx context.Context, p sessionturn.Prepared) error {
-		bound, err := d.bindPlan(ctx, plan, p.Request)
+		bound, err := d.bindPlan(ctx, plan, p)
 		if err != nil {
 			return err
 		}

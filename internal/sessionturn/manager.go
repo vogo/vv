@@ -32,6 +32,7 @@ func New(store tree.GoalStore, resolver goalintent.Resolver, history HistoryPrep
 type Prepared struct {
 	Request    *schema.RunRequest
 	Scope      goal.Scope
+	Authority  Authority
 	ChangedIDs []string
 }
 
@@ -48,15 +49,15 @@ func (m *Manager) Within(ctx context.Context, req *schema.RunRequest, nested boo
 	parent, _ := ctx.Value(bindingKey{}).(*binding)
 	_, scoped := goal.FromContext(ctx)
 	if nested {
-		if parent == nil || parent.owner != m || (req.SessionID != "" && req.SessionID != parent.sessionID) {
+		if parent == nil || parent.owner != m || (req.SessionID != "" && req.SessionID != parent.authority.SessionID) {
 			return tree.ErrConflict
 		}
-		scope, leave, err := parent.enter(ctx)
+		auth, leave, err := parent.enter(ctx)
 		if err != nil {
 			return err
 		}
 		defer leave()
-		id := parent.sessionID
+		id := auth.SessionID
 		ctx, release, err := m.store.Lease(ctx, id)
 		if err != nil {
 			return err
@@ -64,7 +65,7 @@ func (m *Manager) Within(ctx context.Context, req *schema.RunRequest, nested boo
 		defer release()
 		cp := *req
 		cp.SessionID = id
-		return run(ctx, Prepared{Request: &cp, Scope: scope})
+		return run(ctx, Prepared{Request: &cp, Scope: parent.scope, Authority: auth})
 	}
 	if scoped || parent != nil {
 		return tree.ErrConflict
@@ -83,13 +84,7 @@ func (m *Manager) Within(ctx context.Context, req *schema.RunRequest, nested boo
 	if err != nil {
 		return err
 	}
-	b := &binding{
-		owner: m, scope: p.Scope, sessionID: req.SessionID,
-		readOnly: p.Scope.ReadOnly(), done: ctx.Done(),
-	}
-	if g := p.Scope.Selected; g != nil {
-		b.goalID, b.revision = g.ID, g.Revision
-	}
+	b := &binding{owner: m, scope: p.Scope, authority: p.Authority, done: ctx.Done()}
 	defer b.close()
 	err = run(context.WithValue(ctx, bindingKey{}, b), p)
 	if err != nil && len(p.ChangedIDs) > 0 {
@@ -144,30 +139,7 @@ func (m *Manager) prepare(ctx context.Context, req *schema.RunRequest) (context.
 			return ctx, p, committed(receipt, tree.ErrConflict)
 		}
 	}
-	g := t.Focus()
-	if decision.Inspect != "" {
-		g = t.Nodes[decision.Inspect]
-	}
-	// A one-turn restriction must reach both GoalSource and the tool gates
-	// without changing the persisted spec or converting work to an inspection.
-	if decision.ReadOnly && g != nil && g.Goal != nil {
-		selected, spec := *g, *g.Goal
-		spec.ReadOnly = true
-		selected.Goal = &spec
-		g = &selected
-	}
-	// A management-only change to B must not authorize work on an unrelated A.
-	work := decision.Work && g != nil && g.Status == tree.StatusActive
-	if work && len(decision.Changes) > 0 {
-		work = false
-		for i, change := range decision.Changes {
-			if change.Op != "pause" && change.Op != "cancel" && i < len(p.ChangedIDs) && p.ChangedIDs[i] == g.ID {
-				work = true
-				break
-			}
-		}
-	}
-	p.Scope = goal.Scope{Tree: t, Selected: g, Inspect: !work}
+	p.Scope, p.Authority = authorize(t, decision, p.ChangedIDs)
 	ctx = goal.WithScope(ctx, p.Scope)
 	if m.history != nil {
 		ctx, p.Request, err = m.history.Prepare(ctx, req, slices.Clone(p.ChangedIDs))
