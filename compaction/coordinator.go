@@ -3,13 +3,9 @@ package compaction
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
-	"maps"
-	"slices"
 	"time"
 
 	model "github.com/vogo/largemodel/model"
@@ -23,12 +19,10 @@ import (
 )
 
 type Coordinator struct {
-	archive      Archive
-	goals        tree.GoalStore
-	llm          model.Caller
-	model        string
-	window, keep int
-	policy       memory.CompactionPolicy
+	archive Archive
+	goals   tree.GoalStore
+	llm     model.Caller
+	planner
 }
 
 func New(a Archive, g tree.GoalStore, llm model.Caller, name string, c configs.ContextConfig) *Coordinator {
@@ -43,7 +37,13 @@ func New(a Archive, g tree.GoalStore, llm model.Caller, name string, c configs.C
 	if window == 0 {
 		window = 128000
 	}
-	return &Coordinator{archive: a, goals: g, llm: llm, model: name, window: window, keep: c.ProtectedTurns, policy: memory.NewCompactionPolicy(window, c.EffectiveCompressionThreshold(), early, delta)}
+	return &Coordinator{
+		archive: a, goals: g, llm: llm,
+		planner: planner{
+			model: name, window: window, keep: c.ProtectedTurns,
+			policy: memory.NewCompactionPolicy(window, c.EffectiveCompressionThreshold(), early, delta),
+		},
+	}
 }
 
 type Report struct {
@@ -84,171 +84,31 @@ func (c *Coordinator) read(ctx context.Context, id string) (*view, error) {
 	return &view{entries, covered, s, snap}, nil
 }
 
-func (v *view) measure(t *tree.SessionTree) (int, int, []sessionlogs.Entry) {
-	h, d := 0, 0
-	var raw []sessionlogs.Entry
-	for _, e := range v.entries {
-		n := tokens(e.Message)
-		d += n
-		if e.Key == v.state.LastSuccess {
-			d = 0
-		}
-		if !v.covered[e.Key] {
-			raw = append(raw, e)
-			h += n
-		}
+func (c *Coordinator) apply(ctx context.Context, t *tree.SessionTree, v *view, force string, inspect bool) (Report, error) {
+	start := time.Now()
+	p := c.plan(t, v, force, inspect)
+	j := job{llm: c.llm, model: c.model, window: c.window}
+	result := j.execute(ctx, p, v.state.Notes)
+	r, err := c.commit(ctx, t, v, p, result)
+	r.Calls, r.Input, r.Output = j.calls, j.input, j.output
+	r.PromptTokens, r.CompletionTokens = j.actualInput, j.actualOutput
+	if err != nil {
+		r.Result = "failed"
+		r.Covered = 0
+		r.After = r.Before
 	}
-	for _, note := range v.state.Notes {
-		if n := t.Nodes[note.Goal]; note.Goal == "" || n != nil && n.Revision == note.Revision && n.Status != tree.StatusDone && n.Status != tree.StatusCancelled && n.Status != tree.StatusSuperseded {
-			h += factTokens(note.Facts)
-		}
-	}
-	return h, d, raw
+	c.report(ctx, r, time.Since(start))
+	return r, err
 }
 
-func (c *Coordinator) apply(ctx context.Context, t *tree.SessionTree, v *view, force string, inspect bool) (r Report, err error) {
-	start := time.Now()
-	var raw []sessionlogs.Entry
-	r.Before, r.Delta, raw = v.measure(t)
-	r.After = r.Before
-	event := !inspect && t.LastCompactionEventVersion > v.state.Seen
-	r.Reason = force
-	if force == "" {
-		r.Reason = c.policy.Reason(r.Before, r.Delta, event)
+func (c *Coordinator) report(ctx context.Context, r Report, elapsed time.Duration) {
+	slog.InfoContext(ctx, "goal compaction", "reason", r.Reason, "result", r.Result, "before", r.Before, "after", r.After,
+		"delta", r.Delta, "threshold", c.policy.Normal, "early", c.policy.Early, "min_delta", c.policy.Delta,
+		"calls", r.Calls, "estimated_input", r.Input, "estimated_output", r.Output, "prompt_tokens", r.PromptTokens,
+		"completion_tokens", r.CompletionTokens, "covered", r.Covered, "elapsed_ms", elapsed.Milliseconds())
+	if observe, ok := ctx.Value(observerKey{}).(func(Report)); ok && observe != nil {
+		observe(r)
 	}
-	if r.Before > c.window*9/10 && r.Reason != "manual" {
-		r.Reason = "emergency"
-	}
-	r.Result = "skipped"
-	j := job{Coordinator: c}
-	defer func() {
-		r.Calls, r.Input, r.Output = j.calls, j.input, j.output
-		r.PromptTokens, r.CompletionTokens = j.actualInput, j.actualOutput
-		if err != nil {
-			r.Result = "failed"
-			r.Covered = 0
-			r.After = r.Before
-		}
-		slog.InfoContext(ctx, "goal compaction", "reason", r.Reason, "result", r.Result, "before", r.Before, "after", r.After,
-			"delta", r.Delta, "threshold", c.policy.Normal, "early", c.policy.Early, "min_delta", c.policy.Delta,
-			"calls", r.Calls, "estimated_input", r.Input, "estimated_output", r.Output, "prompt_tokens", r.PromptTokens,
-			"completion_tokens", r.CompletionTokens, "covered", r.Covered, "elapsed_ms", time.Since(start).Milliseconds())
-		if observe, ok := ctx.Value(observerKey{}).(func(Report)); ok && observe != nil {
-			observe(r)
-		}
-	}()
-	next := v.state
-	if event {
-		next.Seen = t.LastCompactionEventVersion
-	}
-	if inspect && force == "" && r.Reason == "" {
-		r.Reason = "inspect"
-		return r, nil
-	}
-	if r.Reason == "" && !event {
-		return r, nil
-	}
-	keep := c.keep
-	if r.Reason == "emergency" {
-		keep = min(1, keep)
-	}
-	ms := make([]schema.Message, len(raw))
-	for i, e := range raw {
-		ms[i] = e.Message
-	}
-	_, end := memory.CompactionRange(ms, keep)
-	// Keep excess groups verbatim for a later job rather than scheduling an
-	// unbounded number of model calls on a highly fragmented session.
-	distinct := map[string]bool{}
-	for i, e := range raw[:end] {
-		distinct[group(e.Goal, e.Revision)] = true
-		if len(distinct) > 24 {
-			end = i
-			break
-		}
-	}
-	candidates := raw[:end]
-	var failure error
-	if r.Reason != "" && len(candidates) > 0 {
-		hash := sha256.New()
-		groups := map[string][]sessionlogs.Entry{}
-		for _, e := range candidates {
-			key := group(e.Goal, e.Revision)
-			_, _ = fmt.Fprintln(hash, key, e.Key)
-			groups[key] = append(groups[key], e)
-		}
-		fingerprint := fmt.Sprintf("%x/%d/%s", hash.Sum(nil), c.window, c.model)
-		if force == "" && next.Failed == fingerprint && !event {
-			return r, nil
-		}
-		if force != "" || next.Failed != fingerprint {
-			next.Failed = fingerprint
-			trial := next
-			trial.Notes = maps.Clone(next.Notes)
-			jobCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-			defer cancel()
-			for _, key := range slices.Sorted(maps.Keys(groups)) {
-				entries := groups[key]
-				n := trial.Notes[key]
-				n.Goal = entries[0].Goal
-				n.Revision = entries[0].Revision
-				trial.Notes[key], failure = j.summarize(jobCtx, n, entries)
-				if failure != nil {
-					break
-				}
-			}
-			if failure == nil {
-				trial.LastSuccess = v.entries[len(v.entries)-1].Key
-				trial.PriorEnd = ""
-				if force != "manual" && len(v.entries) > 1 {
-					trial.PriorEnd = v.entries[len(v.entries)-2].Key
-				}
-				trial.Failed = ""
-				covered := maps.Clone(v.covered)
-				for _, e := range candidates {
-					covered[e.Key] = true
-				}
-				candidate := view{entries: v.entries, covered: covered, state: trial}
-				after, _, _ := candidate.measure(t)
-				if after < r.Before {
-					next = trial
-					r.After = after
-					r.Result = "committed"
-					r.Covered = len(candidates)
-				} else {
-					r.Result = "no_gain"
-				}
-			}
-		}
-	}
-	if !event && r.Result == "skipped" && next.Failed == v.state.Failed && failure == nil {
-		return r, nil
-	}
-	current, err := goal.Read(ctx, c.goals, t.SessionID)
-	if err != nil {
-		return r, err
-	}
-	if current.Version != t.Version {
-		return r, tree.ErrConflict
-	}
-	next.TreeVersion = t.Version
-	snap := v.snap
-	snap.Data, err = json.Marshal(next)
-	if err != nil {
-		return r, err
-	}
-	if err = c.archive.CommitSnapshot(ctx, snap); err != nil {
-		return r, err
-	}
-	if r.Result == "committed" {
-		for _, e := range candidates {
-			v.covered[e.Key] = true
-		}
-	}
-	v.state = next
-	snap.Generation++
-	v.snap = snap
-	return r, failure
 }
 
 func (c *Coordinator) Manual(ctx context.Context, id string) (Report, error) {

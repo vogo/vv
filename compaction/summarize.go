@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	model "github.com/vogo/largemodel/model"
 	"github.com/vogo/largemodel/schema"
@@ -73,9 +75,37 @@ func factTokens(fs []fact) int {
 }
 
 type job struct {
-	*Coordinator
+	llm                       model.Caller
+	model                     string
+	window                    int
 	calls, input, output      int
 	actualInput, actualOutput int
+}
+
+type execution struct {
+	notes   map[string]note
+	failure error
+}
+
+// All groups share one deadline and budget. A partial result is never published.
+func (j *job) execute(ctx context.Context, p plan, prior map[string]note) execution {
+	if len(p.groups) == 0 {
+		return execution{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	notes := maps.Clone(prior)
+	for _, key := range slices.Sorted(maps.Keys(p.groups)) {
+		entries := p.groups[key]
+		n := notes[key]
+		n.Goal, n.Revision = entries[0].Goal, entries[0].Revision
+		updated, err := j.summarize(ctx, n, entries)
+		if err != nil {
+			return execution{failure: err}
+		}
+		notes[key] = updated
+	}
+	return execution{notes: notes}
 }
 
 // Split the serialized, quoted material only. Source offsets are rune offsets,
