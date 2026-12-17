@@ -317,3 +317,25 @@ func TestAuthorityModes(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectedEvidenceDoesNotCommitPrefix(t *testing.T) {
+	s := tree.NewMapTreeStore()
+	r, err := s.Apply(t.Context(), "s", tree.Batch{RequestID: "seed", Changes: []tree.Change{{Op: "create", Title: "A"}, {Op: "create", Title: "B"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := &model.CallerFunc{Proto: schema.ProtocolOpenAIChat, Chat: func(context.Context, *model.Request) (*model.Response, error) {
+		proposal := fmt.Sprintf(`{"work":true,"changes":[{"op":"select","id":%q},{"op":"pause","id":%q,"quote":"暂停当前目标"}]}`, r.IDs[1], r.IDs[0])
+		return &model.Response{Message: schema.NewTextMessage(schema.ProtocolOpenAIChat, schema.RoleAssistant, proposal)}, nil
+	}}
+	m := New(s, goalintent.ModelResolver{Caller: caller}, nil)
+	err = m.Within(t.Context(), request("选择B，暂停当前目标"), false, func(context.Context, Prepared) error { t.Fatal("unauthorized execution"); return nil })
+	var clarification *goalintent.Clarification
+	if !errors.As(err, &clarification) || clarification.Operation != "pause" {
+		t.Fatal(err)
+	}
+	tr, err := s.GetTree(t.Context(), "s")
+	if err != nil || tr.Version != r.Version || tr.Focus().ID != r.IDs[0] || len(tr.Receipts) != 1 {
+		t.Fatal("partial commit", tr, err)
+	}
+}

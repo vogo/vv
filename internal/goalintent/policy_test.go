@@ -66,7 +66,7 @@ func TestEvidenceAndRestrictions(t *testing.T) {
 		}
 	}
 	tr.Nodes[b].Title = "A"
-	if evidence(tr, tr.Nodes[a], tr.Focus(), splitClauses("暂停A"), intent{Op: "pause"}) >= 0 {
+	if _, err := Decide(tr, "暂停A", Proposal{Changes: []intent{{Op: "pause", ID: a}}}); !errors.Is(err, tree.ErrTransition) {
 		t.Fatal("ambiguous title")
 	}
 }
