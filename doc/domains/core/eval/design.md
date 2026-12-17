@@ -112,3 +112,12 @@ flowchart TD
 - **orchestration**:`Dispatcher.Run` 执行每个用例;降级行为=用例执行错误被捕获为 `EvalResult.Error`,不中止整批。
 - **configuration**:`EvalConfig` 与默认值(`config.go` 的 `applyDefaults` / `ValidateEval`);校验失败 → 启动失败。
 - **外部框架**:`github.com/vogo/vage/eval`(评分器与组合器、`AgentRunFunc` 契约)。
+
+## 目标意图授权回归
+
+在 vv 目录执行 `go test -count=1 -v ./internal/goalintent -run '^TestIntentCorpus$'`。独立样例集 `internal/goalintent/testdata/intent.jsonl` 的每行包含用户输入 text、固定模型提案 proposal 和期望结果 want。每条用例共用未变更的初始视图，$A、$B、$C、$D 分别指向标题为 A、AB、C、D 的目标，A 为焦点，C 已暂停，D 待激活。
+
+- 误授权率为应澄清却通过的样例数除以全部 clarify 样例数。
+- 误拒绝率为应通过却未返回完整决策的样例数除以全部 allow 样例数。
+
+协议解码失败和意外的领域错误直接导致测试失败，不能计为正确澄清。新增句式应同时添加正例和相邻反例。这组指标只评价宿主对固定提案的授权行为，不度量线上模型提取意图的准确率。

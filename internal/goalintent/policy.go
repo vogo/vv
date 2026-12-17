@@ -3,7 +3,6 @@ package goalintent
 import (
 	"context"
 	"fmt"
-	"regexp"
 	"strings"
 
 	"github.com/vogo/vage/session/goal"
@@ -14,6 +13,7 @@ type Decision struct {
 	Work, ReadOnly bool
 	Inspect        string
 	Changes        []tree.Change
+	Evidence       []Evidence `json:"-"`
 }
 
 // Resolve keeps unambiguous continuations deterministic and sends no transcript
@@ -40,7 +40,11 @@ func Resolve(ctx context.Context, r Resolver, t *tree.SessionTree, latest string
 		if id == "" {
 			return Decision{}, nil
 		}
-		return Decision{Work: true, Changes: []tree.Change{{Op: "select", ID: id}}}, nil
+		return Decision{
+			Work:     true,
+			Changes:  []tree.Change{{Op: "select", ID: id}},
+			Evidence: []Evidence{{Operation: "select", TargetID: id, Reference: ByContinuation, Quote: text}},
+		}, nil
 	}
 	p, err := r.Resolve(ctx, Input{Latest: text, Directory: goal.WorkingSet(t, 8192)})
 	if err != nil {
@@ -48,15 +52,6 @@ func Resolve(ctx context.Context, r Resolver, t *tree.SessionTree, latest string
 	}
 	return Decide(t, text, p)
 }
-
-var (
-	question           = regexp.MustCompile(`(?i)？|[?](?:$|[[:space:]，。；])|^(?:what|why|how|should|would|is|does)\b|^如何|怎么样|进度怎样|什么状态|是什么$|状态如何|进度如何|吗[。！]?$|^(?:请)?(?:查看|查询|看看|看下).*(?:进度|状态)`)
-	conditional        = regexp.MustCompile("(?i)[\\x60\\\"“”‘’「」]|(?:^|[^a-z])'|'(?:[^a-z]|$)|如果|假如|假设|是否|并非|不能|\\b(?:if|unless)\\b")
-	hypotheticalCreate = regexp.MustCompile(`(?i)^(?:请)?(?:如果|假如|假设|是否|解释|举例|示例|if\b|unless\b|explain\b)|["“‘「](?:创建|新建|新增|create\b)`)
-	negativeCreate     = regexp.MustCompile(`(?i)(?:不要|别|禁止|不必|无需|不)(?:再)?(?:创建|新增|新建|添加|增加|生成)|(?:do not|don't|never) (?:create|add|start)`)
-	replacement        = regexp.MustCompile(`(?i)换成|替换为|改成|\breplace\b`)
-	readOnly           = regexp.MustCompile(`(?i)只读|(?:别|不要|不得|不|禁止)(?:修改|改|写入|编辑)|read[- ]only|不要删除|禁止删除|别删除|(?:do not|don't|no) (?:edit|write|modify|change)`)
-)
 
 // Clarification distinguishes uncertain intent from a rejected domain transition.
 type Clarification struct{ Operation string }
@@ -72,21 +67,16 @@ func Decide(t *tree.SessionTree, text string, p Proposal) (Decision, error) {
 	if p.Inspect != "" && (p.Work || len(p.Changes) > 0) {
 		return Decision{}, tree.ErrInvalidArgument
 	}
-	if question.MatchString(text) {
-		if len(p.Changes) > 0 {
-			return Decision{}, clarify(p.Changes[0].Op)
-		}
-		p.Work = false
+	m := analyze(text, len(p.Changes) > 0)
+	if m.question && len(p.Changes) > 0 {
+		return Decision{}, clarify(p.Changes[0].Op)
 	}
-	out := Decision{Work: p.Work, Inspect: p.Inspect, ReadOnly: readOnly.MatchString(text)}
+	out := Decision{Work: p.Work && !m.question, Inspect: p.Inspect, ReadOnly: m.readOnly}
 	if p.Inspect != "" {
 		if n := t.Nodes[p.Inspect]; n == nil || n.Goal == nil {
 			return Decision{}, tree.ErrNotFound
 		}
 	}
-	clauses := splitClauses(text)
-	uncertain := conditional.MatchString(text)
-	last := -1
 	if len(p.Changes) == 0 {
 		return out, nil
 	}
@@ -94,56 +84,45 @@ func Decide(t *tree.SessionTree, text string, p Proposal) (Decision, error) {
 	if err != nil {
 		return Decision{}, err
 	}
+	check := verifier{message: m, original: t}
 	for _, in := range p.Changes {
 		current := preview.View()
-		focus := current.Focus()
-		if in.Op == "create" {
-			if negativeCreate.MatchString(text) || hypotheticalCreate.MatchString(text) {
-				return Decision{}, clarify("create")
-			}
-			if len(t.Nodes) > 0 && replacement.MatchString(text) {
-				return Decision{}, clarify("replace")
-			}
-			if focus != nil && focus.Goal.ReadOnly && (in.Title == focus.Title || !strings.Contains(text, in.Title)) {
-				return Decision{}, clarify("create")
-			}
-		}
-		c := tree.Change{
-			Op: in.Op, ID: in.ID, Title: in.Title, Objective: in.Objective,
-			Constraints: in.Constraints, Acceptance: in.Acceptance,
-			Select: in.Select, ReadOnly: in.ReadOnly,
-		}
-		inherit := false
-		if in.Op != "create" {
-			n := current.Nodes[in.ID]
-			if t.Nodes[in.ID] == nil || n == nil || n.Goal == nil {
-				return Decision{}, tree.ErrNotFound
-			}
-			idx := evidence(current, n, focus, clauses, in)
-			if uncertain || idx <= last {
-				return Decision{}, clarify(in.Op)
-			}
-			last = idx
-			clause := clauses[idx]
-			// A status or constraint change on a different goal does not authorize
-			// moving the cursor. An explicit select is a separate command.
-			if in.Select && focus != nil && focus != n {
-				return Decision{}, clarify("select")
-			}
-			if in.Op == "refine" && readOnly.MatchString(clause) {
-				ro := true
-				c.ReadOnly = &ro
-			}
-			inherit = in.Op == "replace" && n.Goal.ReadOnly
-		}
-		if inherit || out.ReadOnly && (in.Op == "create" || in.Op == "replace") {
-			ro := true
-			c.ReadOnly = &ro
-		}
-		if _, err := preview.Step(c); err != nil {
+		ev, err := check.verify(current, in)
+		if err != nil {
 			return Decision{}, err
 		}
-		out.Changes = append(out.Changes, c)
+		change, err := authorize(current, in, ev, out.ReadOnly)
+		if err != nil {
+			return Decision{}, err
+		}
+		if _, err = preview.Step(change); err != nil {
+			return Decision{}, err
+		}
+		out.Changes = append(out.Changes, change)
+		out.Evidence = append(out.Evidence, ev)
 	}
 	return out, nil
+}
+
+// authorize applies domain restrictions without parsing user text.
+func authorize(t *tree.SessionTree, in intent, ev Evidence, readOnlyTurn bool) (tree.Change, error) {
+	c := tree.Change{
+		Op: ev.Operation, ID: ev.TargetID, Title: in.Title, Objective: in.Objective,
+		Constraints: in.Constraints, Acceptance: in.Acceptance, Select: in.Select, ReadOnly: in.ReadOnly,
+	}
+	if focus := t.Focus(); c.Op != "create" && c.Select && focus != nil && focus.ID != c.ID {
+		return tree.Change{}, clarify("select")
+	}
+	restrict := false
+	switch c.Op {
+	case "create", "refine":
+		restrict = ev.ReadOnly
+	case "replace":
+		restrict = readOnlyTurn || t.Nodes[c.ID].Goal.ReadOnly
+	}
+	if restrict {
+		ro := true
+		c.ReadOnly = &ro
+	}
+	return c, nil
 }

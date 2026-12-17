@@ -1,0 +1,26 @@
+{"text":"暂停A","proposal":{"changes":[{"op":"pause","id":"$A","quote":"暂停A"}]},"want":"allow"}
+{"text":"AB先放着","proposal":{"changes":[{"op":"pause","id":"$B"}]},"want":"allow"}
+{"text":"取消A，不要暂停AB","proposal":{"changes":[{"op":"cancel","id":"$A"}]},"want":"allow"}
+{"text":"选择AB，暂停当前任务","proposal":{"changes":[{"op":"select","id":"$B"},{"op":"pause","id":"$B"}]},"want":"allow"}
+{"text":"pause $A, don't cancel AB","proposal":{"changes":[{"op":"pause","id":"$A"}]},"want":"allow"}
+{"text":"replace current goal with report","proposal":{"changes":[{"op":"replace","id":"$A","title":"report","objective":"report"}]},"want":"allow"}
+{"text":"把A的范围缩小到索引","proposal":{"changes":[{"op":"refine","id":"$A","objective":"索引"}]},"want":"allow"}
+{"text":"A追加约束只读、离线","proposal":{"changes":[{"op":"refine","id":"$A","constraints":["只读","离线"]}]},"want":"allow"}
+{"text":"修复 a?.b 空值处理","proposal":{"changes":[{"op":"create","title":"空值处理"}]},"want":"allow"}
+{"text":"给 /search?q=demo 增加测试","proposal":{"changes":[{"op":"create","title":"增加测试"}]},"want":"allow"}
+{"text":"恢复C","proposal":{"changes":[{"op":"resume","id":"$C"}]},"want":"allow"}
+{"text":"激活D","proposal":{"changes":[{"op":"activate","id":"$D"}]},"want":"allow"}
+{"text":"暂停AB","proposal":{"changes":[{"op":"pause","id":"$A"}]},"want":"clarify"}
+{"text":"不要暂停A","proposal":{"changes":[{"op":"pause","id":"$A","quote":"暂停A"}]},"want":"clarify"}
+{"text":"如果需要，暂停A","proposal":{"changes":[{"op":"pause","id":"$A"}]},"want":"clarify"}
+{"text":"解释“暂停A”","proposal":{"changes":[{"op":"pause","id":"$A"}]},"want":"clarify"}
+{"text":"暂停A，暂停A","proposal":{"changes":[{"op":"pause","id":"$A","quote":"暂停A"}]},"want":"clarify"}
+{"text":"暂停A，取消AB","proposal":{"changes":[{"op":"cancel","id":"$B"},{"op":"pause","id":"$A"}]},"want":"clarify"}
+{"text":"选择AB，暂停当前任务","proposal":{"changes":[{"op":"select","id":"$B"},{"op":"pause","id":"$A"}]},"want":"clarify"}
+{"text":"请暂停A","proposal":{"changes":[{"op":"pause","id":"$A","quote":"暂停A"}]},"want":"clarify"}
+{"text":"AB增加约束离线","proposal":{"changes":[{"op":"refine","id":"$B","constraints":["离线"],"select":true}]},"want":"clarify"}
+{"text":"将A换成整理报告","proposal":{"changes":[{"op":"replace","id":"$A","title":"整理报告","objective":"其他任务"}]},"want":"clarify"}
+{"text":"A只查索引","proposal":{"changes":[{"op":"refine","id":"$A","objective":"删除索引"}]},"want":"clarify"}
+{"text":"A进度如何？","proposal":{"changes":[{"op":"create","title":"A进度"}]},"want":"clarify"}
+{"text":"不要创建任务","proposal":{"changes":[{"op":"create","title":"任务"}]},"want":"clarify"}
+{"text":"将当前目标改成报告","proposal":{"changes":[{"op":"create","title":"报告"}]},"want":"clarify"}

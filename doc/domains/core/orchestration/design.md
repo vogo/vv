@@ -228,6 +228,12 @@ Dispatcher.New 在应用全部 Option 后装配 internal/sessionturn.Manager。R
 
 目标回执只覆盖非空目标批次。绑定调用者的 metadata.request_id 时沿用 turn- 加 SHA-256，缺失时生成随机键。已提交的键再次提交会返回冲突。Apply 报错后按原键查询，无法确认时停止。提交后准备或执行失败会保留目标变更并标明失败阶段，调用者应先查询现状。工具副作用和整轮执行没有自动去重保证。Transcript 的 Turn.ID 仍由 Coordinator.Prepare 生成，和批次请求键独立。
 
+### 提案、证据与决策
+
+internal/goalintent 的协议解码保留原有字段白名单。language.go 集中处理消息级限制、分句和常用命令词，带修订内容的 refine、replace 单独核对完整值。evidence.go 使用初始目录限定可引用的 ID，并在每一步按当前预演视图解析标题和焦点。policy.go 根据结构化证据执行授权，限制隐式切换、继承只读属性，再交给 PreviewGoals 预演。
+
+相对引用依赖前一步的实际结果，因此逐项交替核验与预演。只有所有步骤通过才会返回完整 Decision，任一步失败都会丢弃已经生成的变更与证据。Decision.Evidence 与 Changes 按顺序一一对应，持久化只提交 Changes。原始引用不参与 JSON 序列化。
+
 ### Turn 执行权
 
 internal/sessionturn/binding.go 在进入执行回调时保存 Authority、Scope 和父 Context 的取消信号。嵌套调度和受管工具共同检查绑定，父轮次取消后即使子调用使用 context.WithoutCancel 也不接受新操作。已进入的工具和子调用在返回时退出绑定，父轮次关闭入口后等待这些操作结束。已发出的外部副作用不会因此自动回滚。
